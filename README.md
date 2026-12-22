@@ -1,0 +1,39 @@
+# Mbox 2 on modern Windows
+
+Makes a **full-size Digidesign Mbox 2** (the one with MIDI and S/PDIF sockets) work as a standard sound and MIDI device on
+Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmware isn't touched.
+
+**Status: experimental.** It works on the author's PC; nobody else has tried it yet.
+
+| | |
+|---|---|
+| Playback, main outputs | Works, 24-bit, 48 kHz |
+| Recording, inputs 1 and 2 | Works, 24-bit, 48 kHz |
+| MIDI in and out | Works |
+| Reconnecting after unplugging, sleep and hibernate | Works |
+| Low delay in DAWs (ASIO) | Not yet alongside this |
+| S/PDIF input, other sample rates | Not yet |
+
+**[How to install it](docs/mbox2-full/INSTALL.md)**. There is no ready-made download yet, so you have to build it first, with Visual
+Studio 2022 or later (C++ workload):
+
+```powershell
+cmake -S src/mbox2full -B build-full -A x64
+cmake --build build-full --config Release
+```
+
+**How it works:** a small program talks to the Mbox 2 through VirtualBox's signed USB driver
+([usbipd-win](https://github.com/dorssel/usbipd-win)) and shows Windows a standard USB audio and MIDI device through a signed virtual
+USB port ([usbip-win2](https://github.com/vadimgrn/usbip-win2)). Windows' own drivers do the rest. The code is in `src/mbox2usb`, on
+the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md).
+
+> **Got the Mbox 2 Mini?** Use the original project,
+> [ItsMeATaco/mbox2-mini-open-firmware](https://github.com/ItsMeATaco/mbox2-mini-open-firmware). This repository started from it
+> and still uses some of its code. **Don't use its firmware or installers on a full-size Mbox 2.**
+
+**Credits:** the ASIO driver shell, log and test host in `src/asio`, and the ASIO driver in `src/mbox2full/asio`, come from or are
+adapted from ItsMeATaco's [mbox2-mini-open-firmware](https://github.com/ItsMeATaco/mbox2-mini-open-firmware).
+
+License: [GPL-3.0](LICENSE), like the original. Not affiliated with Avid or Digidesign; Mbox is a trademark of Avid Technology.
+The ASIO interface headers come from Steinberg's ASIO SDK under its GPLv3 option; ASIO is a trademark of Steinberg Media
+Technologies GmbH.

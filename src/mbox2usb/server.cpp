@@ -1,0 +1,527 @@
+#include "server.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "device.h"
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using socklen_t = int;
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace mbox2usb {
+namespace {
+
+constexpr uint16_t kVersion = 0x0111;
+constexpr uint16_t kListRequest = 0x8005, kListReply = 0x0005, kImportRequest = 0x8003, kImportReply = 0x0003;
+constexpr uint32_t kSubmit = 1, kUnlink = 2, kSubmitReply = 3, kUnlinkReply = 4;
+constexpr int32_t kStall = -32, kUnlinked = -104;  // Linux's EPIPE and ECONNRESET, whatever the system
+constexpr uint32_t kMaxTransfer = 1 << 20;
+constexpr size_t kMaxQueued = 256 * 1024;  // bytes for a computer that has stopped reading
+constexpr char kBusId[] = "1-1";
+constexpr size_t kHeader = 48;
+constexpr uint32_t kMaxPackets = 1024;
+// Playback starts once this much waits, or after kStartWait for a computer that sends less at a time.
+constexpr size_t kStartBytes = 10 * kFramesPerMs * kFrameBytes;
+constexpr int kStartWait = 5 * kFramesPerMs;
+// Recorded audio kept for a computer that has no transfer waiting.
+constexpr size_t kMaxRecorded = 20 * kFramesPerMs * kFrameBytes;
+
+#ifdef _WIN32
+void CloseSocket(std::intptr_t s) { closesocket(static_cast<SOCKET>(s)); }
+constexpr int kBoth = SD_BOTH, kSendFlags = 0;
+SOCKET Raw(std::intptr_t s) { return static_cast<SOCKET>(s); }
+#else
+void CloseSocket(std::intptr_t s) { close(static_cast<int>(s)); }
+constexpr int kBoth = SHUT_RDWR, kSendFlags = MSG_NOSIGNAL;
+int Raw(std::intptr_t s) { return static_cast<int>(s); }
+#endif
+
+bool ReadAll(std::intptr_t s, void* data, size_t size) {
+  char* at = static_cast<char*>(data);
+  while (size) {
+    const auto got = recv(Raw(s), at, static_cast<int>(size), 0);
+    if (got <= 0) return false;
+    at += got;
+    size -= static_cast<size_t>(got);
+  }
+  return true;
+}
+bool WriteAll(std::intptr_t s, const std::vector<uint8_t>& data) {
+  size_t at = 0;
+  while (at < data.size()) {
+    const auto sent = send(Raw(s), reinterpret_cast<const char*>(data.data() + at), static_cast<int>(data.size() - at), kSendFlags);
+    if (sent <= 0) return false;
+    at += static_cast<size_t>(sent);
+  }
+  return true;
+}
+void Put16(std::vector<uint8_t>* out, uint32_t v) {
+  out->push_back(static_cast<uint8_t>(v >> 8));
+  out->push_back(static_cast<uint8_t>(v));
+}
+void Put32(std::vector<uint8_t>* out, uint32_t v) {
+  Put16(out, v >> 16);
+  Put16(out, v & 0xFFFF);
+}
+void PutText(std::vector<uint8_t>* out, const char* text, size_t field) {
+  const size_t size = std::min(std::strlen(text), field - 1);
+  out->insert(out->end(), text, text + size);
+  out->insert(out->end(), field - size, 0);
+}
+uint32_t Get32(const uint8_t* p) { return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | p[3]; }
+
+void PutDevice(std::vector<uint8_t>* out, bool high_speed) {
+  PutText(out, "/virtual/mbox2", 256);
+  PutText(out, kBusId, 32);
+  Put32(out, 1);  // bus
+  Put32(out, 1);  // device
+  Put32(out, high_speed ? 3 : 2);
+  Put16(out, kVendor);
+  Put16(out, kProduct);
+  Put16(out, kRelease);
+  for (int b : {0, 0, 0, 0, 1, 4}) out->push_back(static_cast<uint8_t>(b));  // class, subclass, protocol, configuration, 1 of them, 4 interfaces
+}
+
+// How much audio goes into a recording packet: 1 ms, whatever room it has beyond that.
+size_t PacketAudio(const uint8_t* descriptor) {
+  return std::min<size_t>(Get32(descriptor + 4) / kFrameBytes, kFramesPerMs) * kFrameBytes;
+}
+
+}  // namespace
+
+bool Server::Start(uint16_t port, OnOut on_out, Log log, std::string* error) {
+#ifdef _WIN32
+  WSADATA data;
+  if (WSAStartup(MAKEWORD(2, 2), &data)) {
+    *error = "Winsock didn't start";
+    return false;
+  }
+#endif
+  on_out_ = std::move(on_out);
+  log_ = std::move(log);
+  listener_ = static_cast<std::intptr_t>(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  const int on = 1;
+#ifdef _WIN32
+  setsockopt(Raw(listener_), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof on);
+#else
+  setsockopt(Raw(listener_), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+#endif
+  if (listener_ == -1 || bind(Raw(listener_), reinterpret_cast<sockaddr*>(&address), sizeof address) || listen(Raw(listener_), 4)) {
+    *error = "port " + std::to_string(port) + " can't be used; is another copy running?";
+    if (listener_ != -1) CloseSocket(listener_);
+    listener_ = -1;
+    return false;
+  }
+  stop_ = false;
+  accept_ = std::thread([this] { Accept(); });
+  return true;
+}
+
+void Server::Stop() {
+  if (listener_ == -1) return;
+  stop_ = true;
+  shutdown(Raw(listener_), kBoth);
+  CloseSocket(listener_);
+  accept_.join();
+  for (auto& client : clients_) shutdown(Raw(client->socket), kBoth);
+  for (auto& client : clients_) {
+    client->thread.join();
+    CloseSocket(client->socket);
+  }
+  clients_.clear();
+  listener_ = -1;
+}
+
+void Server::Accept() {
+  while (!stop_) {
+    const std::intptr_t s = static_cast<std::intptr_t>(accept(Raw(listener_), nullptr, nullptr));
+    if (s == -1) {
+      if (!stop_) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      continue;
+    }
+    for (auto it = clients_.begin(); it != clients_.end();) {
+      if ((*it)->done) {
+        (*it)->thread.join();
+        CloseSocket((*it)->socket);
+        it = clients_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    const int on = 1;
+    setsockopt(Raw(s), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
+    clients_.push_back(std::make_unique<Client>());
+    Client* client = clients_.back().get();
+    client->socket = s;
+    client->thread = std::thread([this, client] {
+      Serve(client);
+      shutdown(Raw(client->socket), kBoth);
+      client->done = true;
+    });
+  }
+}
+
+void Server::Serve(Client* client) {
+  uint8_t head[8];
+  while (ReadAll(client->socket, head, sizeof head)) {
+    const uint16_t code = static_cast<uint16_t>(head[2] << 8 | head[3]);
+    std::vector<uint8_t> reply;
+    Put16(&reply, kVersion);
+    if (code == kListRequest) {
+      Put16(&reply, kListReply);
+      Put32(&reply, 0);
+      Put32(&reply, 1);
+      PutDevice(&reply, high_speed_);
+      for (const auto& classes : kInterfaceClasses) {
+        reply.insert(reply.end(), classes, classes + 3);
+        reply.push_back(0);
+      }
+      if (!WriteAll(client->socket, reply)) return;
+    } else if (code == kImportRequest) {
+      char bus[33] = {};
+      if (!ReadAll(client->socket, bus, 32)) return;
+      bool expected = false;
+      const bool found = !std::strcmp(bus, kBusId);
+      const bool ok = found && attached_.compare_exchange_strong(expected, true);
+      Put16(&reply, kImportReply);
+      Put32(&reply, ok ? 0 : found ? 2 : 4);  // 2: in use, 4: no such device
+      if (ok) PutDevice(&reply, high_speed_);
+      const bool written = WriteAll(client->socket, reply);
+      if (!ok) return;
+      if (written) Attached(client->socket);
+      attached_ = false;
+      return;
+    } else {
+      return;
+    }
+  }
+}
+
+void Server::Attached(std::intptr_t s) {
+  {
+    std::lock_guard lock(mutex_);
+    socket_ = s;
+    configuration_ = play_alternate_ = record_alternate_ = 0;
+  }
+  log_("plugged in");
+  uint8_t h[kHeader];
+  std::vector<uint8_t> data;
+  while (ReadAll(s, h, sizeof h)) {
+    const uint32_t command = Get32(h), sequence = Get32(h + 4), in = Get32(h + 12), endpoint = Get32(h + 16);
+    if (command == kUnlink) {
+      const uint32_t target = Get32(h + 20);
+      std::lock_guard lock(mutex_);
+      bool removed = false;
+      for (auto* queue : {&reads_, &held_}) {
+        for (auto it = queue->begin(); it != queue->end() && !removed; ++it) {
+          if (it->sequence != target) continue;
+          queue->erase(it);
+          removed = true;
+          break;
+        }
+      }
+      for (auto it = playback_.begin(); it != playback_.end() && !removed; ++it) {
+        if (it->sequence != target) continue;
+        queued_ -= it->data.size() - it->taken;
+        playback_.erase(it);
+        removed = true;
+        break;
+      }
+      for (auto it = recordings_.begin(); it != recordings_.end() && !removed; ++it) {
+        if (it->sequence != target) continue;
+        recordings_.erase(it);
+        removed = true;
+        break;
+      }
+      std::vector<uint8_t> reply;
+      Put32(&reply, kUnlinkReply);
+      Put32(&reply, sequence);
+      for (int i = 0; i < 3; ++i) Put32(&reply, 0);
+      Put32(&reply, static_cast<uint32_t>(removed ? kUnlinked : 0));
+      reply.resize(kHeader);
+      WriteAll(s, reply);
+      continue;
+    }
+    if (command != kSubmit) {
+      log_("unknown USB/IP command; unplugged");
+      break;
+    }
+    const uint32_t length = Get32(h + 24), packets = Get32(h + 32);
+    const uint32_t count = packets == 0xFFFFFFFF ? 0 : packets;  // isochronous packets
+    if (length > kMaxTransfer || count > kMaxPackets) {
+      log_("unexpected transfer; unplugged");
+      break;
+    }
+    data.assign(in ? 0 : length, 0);
+    if (!data.empty() && !ReadAll(s, data.data(), data.size())) break;
+
+    std::vector<uint8_t> descriptors(count * 16u);
+    if (count && !ReadAll(s, descriptors.data(), descriptors.size())) break;
+
+    if (!in && endpoint == kPlayEndpoint && count) {
+      Play(sequence, length, data, std::move(descriptors));
+    } else if (in && endpoint == (kRecordEndpoint & 0xF) && count) {
+      Recording r{sequence, std::move(descriptors), 0};
+      for (size_t i = 0; i < r.packets.size(); i += 16) r.bytes += PacketAudio(&r.packets[i]);
+      std::lock_guard lock(mutex_);
+      recordings_.push_back(std::move(r));
+      record_.recording = true;
+      losing_ = false;
+      DeliverRecording();
+    } else if (count) {
+      log_("isochronous transfer to the wrong endpoint; unplugged");
+      break;
+    } else if (endpoint == 0) {
+      std::vector<uint8_t> reply;
+      std::lock_guard lock(mutex_);
+      if (!Control(h + 40, &reply)) {
+        Reply(sequence, kStall, 0, nullptr, 0);
+      } else if (in) {
+        const size_t size = std::min<size_t>(reply.size(), length);
+        Reply(sequence, 0, static_cast<uint32_t>(size), reply.data(), size);
+      } else {
+        Reply(sequence, 0, length, nullptr, 0);
+      }
+    } else if (in && endpoint == (kInEndpoint & 0xF)) {
+      std::lock_guard lock(mutex_);
+      reads_.push_back({sequence, length});
+      Deliver();
+    } else if (!in && endpoint == kOutEndpoint) {
+      {
+        std::lock_guard lock(mutex_);
+        held_.push_back({sequence, length});  // first, so a ReleaseOut() meanwhile isn't lost
+      }
+      if (on_out_(data.data(), data.size())) ReleaseOut();
+    } else {
+      std::lock_guard lock(mutex_);
+      Reply(sequence, kStall, 0, nullptr, 0);
+    }
+  }
+  std::lock_guard lock(mutex_);
+  socket_ = -1;
+  reads_.clear();
+  held_.clear();
+  to_computer_.clear();
+  playback_.clear();
+  queued_ = 0;
+  started_ = ran_dry_ = false;
+  play_alternate_ = record_alternate_ = 0;
+  recordings_.clear();
+  recorded_.clear();
+  record_.recording = losing_ = false;
+  log_("unplugged");
+}
+
+bool Server::Control(const uint8_t setup[8], std::vector<uint8_t>* reply) {
+  const uint8_t type = setup[0], request = setup[1], low = setup[2], high = setup[3];
+  if ((type & 0x60) != 0) return false;  // no class or vendor requests
+  switch (request) {
+    case 0:  // get status: bus powered, nothing halted
+      reply->assign(2, 0);
+      return true;
+    case 1:    // clear feature (an endpoint's halt)
+    case 3:    // set feature
+      return true;
+    case 6:  // get descriptor
+      if (high == 1) *reply = DeviceDescriptor();
+      if (high == 2 && low == 0) *reply = ConfigurationDescriptor(high_speed_);
+      if (high == 6 && high_speed_) *reply = {10, 6, 0x10, 0x01, 0, 0, 0, 64, 1, 0};  // at the other speed
+      if (high == 3) *reply = StringDescriptor(low);
+      return !reply->empty();
+    case 8:
+      reply->assign(1, configuration_);
+      return true;
+    case 9:
+      if (low > 1) return false;
+      configuration_ = low;
+      return true;
+    case 10:  // get interface
+      reply->assign(1, setup[4] == kPlayInterface ? play_alternate_ : setup[4] == kRecordInterface ? record_alternate_ : uint8_t{0});
+      return true;
+    case 11:  // set interface
+      if (setup[4] != kPlayInterface && setup[4] != kRecordInterface) return low == 0;
+      if (low > 1) return false;
+      if (setup[4] == kRecordInterface) {
+        record_alternate_ = low;
+        recorded_.clear();
+        record_.recording = losing_ = false;
+        return true;
+      }
+      play_alternate_ = low;
+      started_ = ran_dry_ = false;
+      waited_ = 0;
+      return true;
+    default:
+      return false;
+  }
+}
+
+void Server::Reply(uint32_t sequence, int32_t status, uint32_t actual, const uint8_t* data, size_t size) {
+  if (socket_ == -1) return;
+  std::vector<uint8_t> reply;
+  reply.reserve(kHeader + size);
+  Put32(&reply, kSubmitReply);
+  Put32(&reply, sequence);
+  for (int i = 0; i < 3; ++i) Put32(&reply, 0);
+  Put32(&reply, static_cast<uint32_t>(status));
+  Put32(&reply, actual);
+  reply.resize(kHeader);
+  if (size) reply.insert(reply.end(), data, data + size);
+  WriteAll(socket_, reply);  // if this fails, the connection's thread notices as well
+}
+
+void Server::Deliver() {
+  while (!reads_.empty() && to_computer_.size() >= 4) {
+    const Urb urb = reads_.front();
+    reads_.pop_front();
+    // At most a packet's worth, and never one that is exactly full: a longer transfer would wait for more.
+    const size_t size = std::min<size_t>({to_computer_.size(), urb.length, urb.length > PacketBytes(high_speed_) ? PacketBytes(high_speed_) - 4u : PacketBytes(high_speed_)}) & ~size_t{3};
+    const std::vector<uint8_t> data(to_computer_.begin(), to_computer_.begin() + static_cast<std::ptrdiff_t>(size));
+    to_computer_.erase(to_computer_.begin(), to_computer_.begin() + static_cast<std::ptrdiff_t>(size));
+    Reply(urb.sequence, 0, static_cast<uint32_t>(size), data.data(), data.size());
+  }
+}
+
+void Server::Send(const uint8_t* packets, size_t size) {
+  std::lock_guard lock(mutex_);
+  if (socket_ == -1 || !configuration_ || to_computer_.size() + size > kMaxQueued) return;
+  to_computer_.insert(to_computer_.end(), packets, packets + size);
+  Deliver();
+}
+
+void Server::ReleaseOut() {
+  std::lock_guard lock(mutex_);
+  for (const Urb& urb : held_) Reply(urb.sequence, 0, urb.length, nullptr, 0);
+  held_.clear();
+}
+
+void Server::Play(uint32_t sequence, uint32_t length, const std::vector<uint8_t>& data, std::vector<uint8_t> packets) {
+  Playback p{sequence, std::move(packets), length, {}, 0};
+  p.data.reserve(data.size());
+  for (size_t i = 0; i + 16 <= p.packets.size(); i += 16) {
+    const size_t offset = Get32(&p.packets[i]);
+    size_t size = Get32(&p.packets[i + 4]);
+    if (offset > data.size() || size > data.size() - offset) continue;
+    size -= size % kFrameBytes;
+    p.data.insert(p.data.end(), data.begin() + static_cast<std::ptrdiff_t>(offset), data.begin() + static_cast<std::ptrdiff_t>(offset + size));
+  }
+  std::lock_guard lock(mutex_);
+  if (playback_.empty() && !started_) waited_ = 0;
+  if (ran_dry_) ++play_.gaps;
+  ran_dry_ = false;
+  queued_ += p.data.size();
+  playback_.push_back(std::move(p));
+}
+
+void Server::Pull(uint8_t* out, int frames) {
+  size_t want = static_cast<size_t>(frames) * kFrameBytes;
+  std::lock_guard lock(mutex_);
+  if (!started_ && !playback_.empty()) {
+    started_ = queued_ >= kStartBytes || waited_ >= kStartWait;
+    if (started_) play_.fewest = 1 << 30;
+    waited_ += frames;
+  }
+  while (started_ && !playback_.empty()) {
+    Playback& p = playback_.front();
+    const size_t size = std::min(want, p.data.size() - p.taken);
+    out = std::copy_n(p.data.begin() + static_cast<std::ptrdiff_t>(p.taken), size, out);
+    p.taken += size;
+    want -= size;
+    queued_ -= size;
+    play_.frames += size / kFrameBytes;
+    if (p.taken < p.data.size()) break;
+    // All of it was taken: finished, with every packet as sent.
+    std::vector<uint8_t> reply;
+    reply.reserve(kHeader + p.packets.size());
+    Put32(&reply, kSubmitReply);
+    Put32(&reply, p.sequence);
+    for (int i = 0; i < 4; ++i) Put32(&reply, 0);  // device, direction, endpoint, status
+    Put32(&reply, p.length);
+    Put32(&reply, static_cast<uint32_t>(clock_ / kFramesPerMs));  // start frame
+    Put32(&reply, static_cast<uint32_t>(p.packets.size() / 16));
+    reply.resize(kHeader);
+    for (size_t i = 0; i < p.packets.size(); i += 16) {
+      reply.insert(reply.end(), &p.packets[i], &p.packets[i] + 8);          // offset, length
+      reply.insert(reply.end(), &p.packets[i + 4], &p.packets[i + 4] + 4);  // sent
+      Put32(&reply, 0);
+    }
+    if (socket_ != -1) WriteAll(socket_, reply);
+    playback_.pop_front();
+    if (!want) break;
+  }
+  if (started_) play_.fewest = std::min(play_.fewest, static_cast<int>(queued_ / kFrameBytes));
+  if (want && started_) {
+    started_ = false;
+    ran_dry_ = true;
+    waited_ = 0;
+  }
+  std::fill_n(out, want, uint8_t{0});
+  clock_ += frames;
+}
+
+void Server::Push(const uint8_t* in, int frames) {
+  const size_t size = static_cast<size_t>(frames) * kFrameBytes;
+  std::lock_guard lock(mutex_);
+  if (!record_.recording) return;
+  recorded_.insert(recorded_.end(), in, in + size);
+  DeliverRecording();
+  if (recordings_.empty() && recorded_.size() > kMaxRecorded) {
+    if (!losing_) ++record_.gaps;
+    losing_ = true;
+    recorded_.erase(recorded_.begin(), recorded_.end() - static_cast<std::ptrdiff_t>(kMaxRecorded));
+  }
+}
+
+void Server::DeliverRecording() {
+  while (!recordings_.empty() && recorded_.size() >= recordings_.front().bytes) {
+    const Recording& r = recordings_.front();
+    std::vector<uint8_t> reply;
+    reply.reserve(kHeader + r.bytes + r.packets.size());
+    Put32(&reply, kSubmitReply);
+    Put32(&reply, r.sequence);
+    for (int i = 0; i < 4; ++i) Put32(&reply, 0);  // device, direction, endpoint, status
+    Put32(&reply, static_cast<uint32_t>(r.bytes));
+    Put32(&reply, static_cast<uint32_t>(clock_ / kFramesPerMs));  // start frame
+    Put32(&reply, static_cast<uint32_t>(r.packets.size() / 16));
+    reply.resize(kHeader);
+    const auto end = recorded_.begin() + static_cast<std::ptrdiff_t>(r.bytes);
+    reply.insert(reply.end(), recorded_.begin(), end);  // the packets' audio without the room between them
+    recorded_.erase(recorded_.begin(), end);
+    for (size_t i = 0; i < r.packets.size(); i += 16) {
+      reply.insert(reply.end(), &r.packets[i], &r.packets[i] + 8);  // offset, length
+      Put32(&reply, static_cast<uint32_t>(PacketAudio(&r.packets[i])));
+      Put32(&reply, 0);
+    }
+    record_.frames += r.bytes / kFrameBytes;
+    if (socket_ != -1) WriteAll(socket_, reply);
+    recordings_.pop_front();
+  }
+}
+
+Server::RecordStats Server::record_stats() {
+  std::lock_guard lock(mutex_);
+  return record_;
+}
+
+Server::PlayStats Server::play_stats() {
+  std::lock_guard lock(mutex_);
+  PlayStats s = play_;
+  s.playing = started_;
+  play_.fewest = 1 << 30;
+  return s;
+}
+
+}  // namespace mbox2usb

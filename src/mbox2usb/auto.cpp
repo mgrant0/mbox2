@@ -1,0 +1,263 @@
+#include "auto.h"
+
+// clang-format off
+#include <windows.h>
+#include <cfgmgr32.h>
+#include <powrprof.h>
+// clang-format on
+
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "asio/log.h"
+#include "bridge.h"
+#include "device.h"
+#include "mbox2probe/usb.h"
+#include "server.h"
+
+namespace mbox2usb {
+namespace {
+using mbox2::asio::Log;
+
+constexpr wchar_t kStopEvent[] = L"Local\\Mbox2Usb-stop", kRunning[] = L"Local\\Mbox2Usb-running";
+constexpr DWORD kLookEvery = 15000;  // only in case a notification is missed
+constexpr DWORD kRetry = 5000, kRetryMax = 60000,  // twice as long after each failure
+                kToolTimeout = 20000;
+constexpr DWORD kSuspendWait = 1800;  // Windows allows about 2 s before it sleeps anyway
+
+// The Mbox 2 with its driver running, and any USB device at all (to tell about a socket that isn't set up).
+constexpr GUID kVBoxUsbInterface = {0x00873fdf, 0xcafe, 0x80ee, {0xaa, 0x5e, 0x00, 0xc0, 0x4f, 0xb1, 0x72, 0x0b}};
+constexpr GUID kUsbDeviceInterface = {0xa5dcbf10, 0x6530, 0x11d2, {0x90, 0x1f, 0x00, 0xc0, 0x4f, 0xb9, 0x51, 0xed}};
+
+HANDLE g_stop, g_wake, g_idle;  // stop asked for; something changed, look again; nothing is plugged in
+std::atomic<bool> g_suspended{false};
+
+// Unplugs before the computer sleeps, so no driver has to survive that with a stream running.
+ULONG CALLBACK OnPower(void*, ULONG type, void*) {
+  if (type == PBT_APMSUSPEND) {
+    g_suspended = true;
+    SetEvent(g_wake);
+    WaitForSingleObject(g_idle, kSuspendWait);
+  } else if (type == PBT_APMRESUMEAUTOMATIC || type == PBT_APMRESUMESUSPEND) {
+    g_suspended = false;
+    SetEvent(g_wake);
+  }
+  return ERROR_SUCCESS;
+}
+
+DWORD CALLBACK OnDevice(HCMNOTIFICATION, void*, CM_NOTIFY_ACTION action, CM_NOTIFY_EVENT_DATA*, DWORD) {
+  if (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL) SetEvent(g_wake);
+  return ERROR_SUCCESS;
+}
+
+HCMNOTIFICATION Watch(const GUID& device_interface) {
+  CM_NOTIFY_FILTER filter{};
+  filter.cbSize = sizeof filter;
+  filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+  filter.u.DeviceInterface.ClassGuid = device_interface;
+  HCMNOTIFICATION notification = nullptr;
+  if (CM_Register_Notification(&filter, nullptr, OnDevice, &notification) != CR_SUCCESS) Log("no notice of USB devices available");
+  return notification;
+}
+
+// Runs usbip.exe without a window. Returns its exit code, or -1.
+int Usbip(const std::wstring& arguments, std::string* output) {
+  wchar_t folder[MAX_PATH] = L"";
+  GetEnvironmentVariableW(L"ProgramFiles", folder, MAX_PATH);
+  const std::wstring exe = std::wstring(folder) + L"\\USBip\\usbip.exe";
+  if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    *output = "usbip-win2 isn't installed";
+    return -1;
+  }
+  SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
+  HANDLE read = nullptr, write = nullptr;
+  if (!CreatePipe(&read, &write, &inherit, 0)) return -1;
+  SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+  STARTUPINFOW start{};
+  start.cb = sizeof start;
+  start.dwFlags = STARTF_USESTDHANDLES;
+  start.hStdOutput = start.hStdError = write;
+  PROCESS_INFORMATION process{};
+  std::wstring line = L"\"" + exe + L"\" " + arguments;
+  const BOOL ok = CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process);
+  CloseHandle(write);
+  DWORD code = static_cast<DWORD>(-1);
+  if (ok) {
+    // Its few lines fit in the pipe, so it can't block on them.
+    if (WaitForSingleObject(process.hProcess, kToolTimeout) == WAIT_OBJECT_0) {
+      GetExitCodeProcess(process.hProcess, &code);
+      char text[512];
+      DWORD available = 0, got = 0;
+      while (PeekNamedPipe(read, nullptr, 0, nullptr, &available, nullptr) && available && ReadFile(read, text, sizeof text, &got, nullptr) && got) output->append(text, got);
+      while (!output->empty() && static_cast<unsigned char>(output->back()) <= ' ') output->pop_back();
+    } else {
+      TerminateProcess(process.hProcess, 1);
+      *output = "usbip.exe didn't answer";
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+  } else {
+    *output = "usbip.exe didn't start";
+  }
+  CloseHandle(read);
+  return static_cast<int>(code);
+}
+
+// Until something changed or the time is up. False if asked to stop.
+bool Pause(DWORD ms) {
+  const HANDLE events[] = {g_stop, g_wake};
+  return WaitForMultipleObjects(2, events, FALSE, ms) != WAIT_OBJECT_0;
+}
+
+// Logs what is being waited for, once per change.
+void Say(const std::string& what) {
+  static std::string last;
+  if (what != last) Log("%s", what.c_str());
+  last = what;
+}
+
+// From finding the Mbox 2 to losing it. False if it didn't get as far as being plugged in.
+bool Session(const AutoOptions& options) {
+  Server server;
+  Bridge bridge(&server);
+  std::string error;
+  Server::OnOut on_out = [&bridge](const uint8_t* packets, size_t size) { return bridge.ToMbox(packets, size); };
+  if (options.loopback) {
+    on_out = [&server](const uint8_t* packets, size_t size) {
+      server.Send(packets, size);
+      return true;
+    };
+  } else if (!bridge.Start(&error)) {
+    Say("waiting: " + error);
+    return false;
+  }
+  if (!server.Start(static_cast<uint16_t>(options.port), on_out, [](const std::string& line) { Log("%s", line.c_str()); }, &error)) {
+    Say("waiting: " + error);
+    return false;
+  }
+  std::atomic<bool> clock_stop{false};
+  std::thread clock;
+  if (options.loopback) {  // silence at about the right speed
+    clock = std::thread([&] {
+      std::vector<uint8_t> block(static_cast<size_t>(kFramesPerMs) * kFrameBytes);
+      const ULONGLONG start = GetTickCount64();
+      for (ULONGLONG n = 0; !clock_stop; Sleep(1)) {
+        for (; n < GetTickCount64() - start; ++n) {
+          server.Push(block.data(), kFramesPerMs);
+          server.Pull(block.data(), kFramesPerMs);
+          std::fill(block.begin(), block.end(), uint8_t{0});
+        }
+      }
+    });
+  }
+  // low-latency: usbip-win2 0.9.8.1 can crash Windows in its default mode (its issue 209).
+  ResetEvent(g_idle);
+  std::string text;
+  const int code = Usbip(L"-t " + std::to_wstring(options.port) + L" attach -r 127.0.0.1 -b 1-1 --once --receive-mode low-latency --terse", &text);
+  const bool plugged = code == 0 && server.attached();
+  const int hub_port = std::atoi(text.c_str());
+  if (plugged) {
+    Say("connected, virtual port " + text);
+    const ULONGLONG start = GetTickCount64();
+    const char* why = nullptr;
+    while (!why) {
+      const HANDLE events[] = {g_stop, g_wake};
+      const DWORD event = WaitForMultipleObjects(2, events, FALSE, 200);
+      if (event == WAIT_OBJECT_0) why = "asked to stop";
+      else if (g_suspended) why = "the computer goes to sleep";
+      else if (!options.loopback && !bridge.running()) why = "the Mbox 2 is gone";
+      else if (!server.attached()) why = "unplugged by another program";
+      else if (options.drop_seconds && GetTickCount64() - start > options.drop_seconds * 1000ull) why = "test: the Mbox 2 is gone";
+    }
+    const auto play = server.play_stats();
+    const auto record = server.record_stats();
+    Say(std::string("disconnecting: ") + why);
+    Log("played %llu frames, %llu gaps; recorded %llu frames, %llu gaps", play.frames, play.gaps, record.frames, record.gaps);
+  } else {
+    Say("waiting: usbip.exe: " + (text.empty() ? "error " + std::to_string(code) : text));
+  }
+  // The driver's own way of unplugging first; closing the connection does it as well, if less politely.
+  if (server.attached() && hub_port > 0) {
+    text.clear();
+    if (Usbip(L"detach -p " + std::to_wstring(hub_port), &text)) Log("detach: %s", text.c_str());
+    for (int i = 0; i < 50 && server.attached(); ++i) Sleep(10);
+  }
+  server.Stop();  // before the bridge it calls
+  SetEvent(g_idle);
+  clock_stop = true;
+  if (clock.joinable()) clock.join();
+  bridge.Stop();
+  return plugged;
+}
+}  // namespace
+
+int RunAuto(const AutoOptions& options) {
+  const HANDLE running = CreateMutexW(nullptr, FALSE, kRunning);
+  if (!running || GetLastError() == ERROR_ALREADY_EXISTS) {
+    Log("already running");
+    return 1;
+  }
+  g_stop = CreateEventW(nullptr, TRUE, FALSE, kStopEvent);
+  g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  g_idle = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+  // Without a window Windows 11 may otherwise treat this as unimportant: slower cores and coarser timers.
+  PROCESS_POWER_THROTTLING_STATE full{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
+  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full, sizeof full);
+  DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS subscribe{OnPower, nullptr};
+  HPOWERNOTIFY power = nullptr;
+  if (PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &subscribe, &power)) Log("no notice of sleep available");
+  const HCMNOTIFICATION watches[] = {Watch(kVBoxUsbInterface), Watch(kUsbDeviceInterface)};
+  Log("started");
+  DWORD wait = 0, retry = kRetry;
+  while (Pause(wait)) {
+    wait = kLookEvery;
+    if (g_suspended) {
+      Say("sleeping");
+      continue;
+    }
+    if (!options.loopback) {
+      const probe::DeviceState state = probe::FindDevice();
+      if (!state.present) {
+        Say("waiting for the Mbox 2 to be plugged in");
+        continue;
+      }
+      if (_stricmp(state.service.c_str(), "VBoxUSB") || state.problem) {
+        Say("waiting: the Mbox 2 is in a USB socket that isn't set up. Use the previous one, or run the installer again.");
+        continue;
+      }
+    }
+    if (Session(options)) {
+      wait = retry = kRetry;
+    } else {
+      wait = retry;
+      retry = std::min(retry * 2, kRetryMax);
+    }
+  }
+  Log("stopped");
+  for (const HCMNOTIFICATION watch : watches) {
+    if (watch) CM_Unregister_Notification(watch);
+  }
+  if (power) PowerUnregisterSuspendResumeNotification(power);
+  CloseHandle(running);
+  return 0;
+}
+
+int StopAuto() {
+  const HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, kStopEvent);
+  if (!stop) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : 1;
+  SetEvent(stop);
+  CloseHandle(stop);
+  for (int i = 0; i < 150; ++i) {
+    const HANDLE running = OpenMutexW(SYNCHRONIZE, FALSE, kRunning);
+    if (!running) return 0;
+    CloseHandle(running);
+    Sleep(100);
+  }
+  return 1;
+}
+
+}  // namespace mbox2usb

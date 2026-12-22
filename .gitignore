@@ -1,0 +1,36 @@
+# Only what the public repository needs is tracked. Everything else in this folder (build output, working
+# notes, firmware backups, lab and measurement tools) stays local, so each path is opted in below.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/src/
+!/docs/
+!/third_party/
+
+/docs/*
+!/docs/mbox2-full/
+
+/src/*
+!/src/asio/
+!/src/mbox2probe/
+/src/mbox2probe/out/
+!/src/mbox2full/
+!/src/mbox2usb/
+*.exe
+
+# Steinberg's ASIO SDK: only its license and the three interface headers the driver includes.
+/third_party/*
+!/third_party/asiosdk/
+/third_party/asiosdk/*
+!/third_party/asiosdk/LICENSE.txt
+!/third_party/asiosdk/common/
+/third_party/asiosdk/common/*
+!/third_party/asiosdk/common/asio.h
+!/third_party/asiosdk/common/asiosys.h
+!/third_party/asiosdk/common/iasiodrv.h
+
+__pycache__/
+*.log
+*.wav

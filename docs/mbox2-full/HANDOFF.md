@@ -1,0 +1,197 @@
+# Handoff: full-size Digidesign Mbox 2 on Windows (written 2026-12-22)
+
+## Update, later on 2026-12-22 (overrides the text below where they differ)
+- WinUSB can't run on this unit with Avid's firmware. Tried by an existing driver package (oem76.inf, "Open11R"):
+  code 10, status C0000010 on every port. KMDF, which WinUSB is built on, refuses interfaces whose alternate
+  settings have gaps (fxusbinterface.cpp in microsoft/Windows-Driver-Frameworks); these are 0, 2, 3. Other
+  KMDF-based drivers probably hit the same check.
+- Replacement: VBoxUSB, the signed WDM driver that usbipd-win installs. Switch (administrator):
+  `usbipd bind --force --hardware-id 0dba:3000`; back: `usbipd unbind --hardware-id 0dba:3000`.
+- Test program: `src/mbox2probe` (build.ps1 uses Strawberry Perl's g++). Run against the device on 1.38 without administrator
+  rights, VBoxUSB bound:
+  - The startup sequence works: reply 01 six times, then 02 (about 3 s). 48000 Hz is accepted.
+  - IF4 = analog in (noise floor about -89 dBFS rms), big-endian. IF5 = digital silence, so presumably S/PDIF in.
+  - IF2 and IF3 playback both stream without errors. Feedback is 10.14 little-endian every 4 ms, about 47.998; the
+    first value or two after a start can be wrong. The owner heard IF2 in both ears of
+    the headphones. Left and right are separate and the right way round.
+    IF2 playback is big-endian (`mbox2probe order`, heard as the low tone). Still open: what IF3 is.
+  - 60 s of IF2 out with IF4 and IF5 in: 60104 packets per stream, no errors.
+  - Any three streams run together. The fourth is refused when its alternate setting is selected, probably because
+    four 296-byte endpoints plus feedback and MIDI exceed the full-speed periodic budget (not confirmed). So 4 in /
+    4 out at once isn't possible this way; plan 4 in / 2 out or 2 in / 4 out.
+- Visual Studio Community 2026 with C++, CMake and Windows SDK 10.0.28000 is installed.
+- ASIO driver: `src/mbox2full` (standalone CMake project, output in `build-full`). 2 analog in / 2 main out, 24-bit,
+  48 kHz, buffers 64-2048. Reuses dll.cpp, log.cpp and asiotest.cpp from `src/asio` (asiotest.cpp gained 24-bit
+  input) and usb.cpp from the probe. Install: `src/mbox2full/install.ps1`; log: %LOCALAPPDATA%/Mbox2FullAsio.
+  Installed; the owner hears stereo from Ableton Live through it (2026-12-22). Recording in Live works too: the owner recorded a Yamaha reface CS on inputs 1 and 2 (2026-12-22). Round trip measured by cable (Mon Out L to line in 1): buffer + queue + 177 frames, the same on every start and again after a stall (Engine::Align). Windows audio is not done.
+- S/PDIF, tested with a cable from the Mbox 2's S/PDIF out to its own S/PDIF in (2026-12-22):
+  - S/PDIF out carries IF2, the main outputs, left and right the right way round. IF3 doesn't reach it; what IF3 feeds
+    is unknown (the guess below is wrong).
+  - IF5 is S/PDIF in. The clock source is the alternate setting of an input interface (4 or 5), the last one selected
+    wins: 3 = own clock, S/PDIF in muted; 2 = follow S/PDIF in, or own clock if nothing is connected. Sample-rate
+    requests (0 or 48000) after selecting change nothing.
+  - On 2 a loop cable makes the clock follow itself: 40 to 49 frames/ms, the lock lost over and over, analog inputs
+    disturbed too. So a loop can't show clean S/PDIF input; the last sample held at each loss matched the test tone.
+  - The driver has S/PDIF in as inputs 3 and 4, off by default: ClockSource in HKCU (0 own, 1 S/PDIF), the driver's
+    panel, or ASIO setClockSource. IF4 now runs on alternate 3 by default; the latency was measured on 2, not since.
+  - Untested: S/PDIF in from a real 48 kHz source.
+- MIDI (IF6), built and tested on the sockets 2026-12-22, not yet tried in Ableton:
+  - Format as in Linux ("Midiman"): groups of 3 data bytes + count; in 81 (interrupt), out 02 (bulk), one port each
+    way. The device accepts output on 02. Bulk IN 82 refuses reads; Linux ignores it too.
+  - The ASIO driver makes a Windows port "Mbox 2 MIDI" with the virtualMIDI driver already on the PC (from loopMIDI /
+    rtpMIDI) while a DAW has it loaded, and the engine thread moves the bytes. Without virtualMIDI: audio only.
+  - Tests: `mbox2probe midi [--send 1]` (device only), `miditest ports` (Windows side only), `miditest loop` (all, with
+    asiotest or a DAW running and a cable from MIDI out to MIDI in).
+  - Sockets, with an M-Audio Uno USB cable (`miditest in|out`) and audio running: every note and system exclusive
+    message intact and in order each way; median delay in 2.6 ms, out 1.9 ms, the Uno included.
+  - Name in Live 12: "loopMIDI Port (Port 3)", not "Mbox 2 MIDI". Windows puts all virtualMIDI ports on one device,
+    and Live shows them as the first port's name plus a number (loopMIDI Port, one from rtpMIDI, then this
+    one), so the number depends on which others exist. Programs using winmm names see "Mbox 2 MIDI".
+    Giving the port its own manufacturer and product ids (virtualMIDICreatePortEx3) doesn't change that.
+  - Live scans for MIDI ports 2 s before it loads the driver, and again about 4 s after a port appears while it is idle
+    (tried twice), but it missed ports that appeared while it was loading. The driver therefore makes its port once
+    the host's window has answered promptly for 8 s (OpenMidiWhenIdle in driver.cpp). Tested with audio on the
+    device, not yet tried in Live.
+  - Why no MIDI got through in Live (found 22 Dec 2026): a Windows bug, https://github.com/microsoft/MIDI/issues/1275 (open;
+    fix expected first half of 2027, not stated whether 24H2 gets it). Windows MIDI Services treats all teVirtualMIDI ports
+    (loopMIDI, rtpMIDI, ours) as one device, and once any program has one open, only ports that existed at that moment
+    work. A later port is listed and accepts data, but passes nothing either way, with no error. It clears when every
+    program closes its virtual ports, or midisrv restarts. Per the issue, creating or removing a port can also break
+    handles other programs have open on other virtual ports (so our driver may disturb Tap/LK).
+    Reproduced here without Live: holding the rtpMIDI port or a port of our own open kills a port made afterwards.
+    Live opens the rtpMIDI port for its Tap control surface while loading, before our driver makes its port. With Tap/LK and
+    that port switched off, 6 of 6 checks passed with Live running.
+    So the port must exist before any program opens one, and stay: make it in a helper that starts at login, with the
+    driver passing bytes to it. The 8 s idle wait in OpenMidiWhenIdle makes this worse, not better. A native virtual
+    device needs Windows 11 25H2+ (Microsoft's docs), so not on this PC (24H2, build 26100.9711).
+    Sockets, cable and driver work outside Live, also on the first start after a replug.
+  - Windows side alone: about 5000 messages back unchanged, median 0.3 ms. Sends block for about 0.1 s each, up to 8
+    times, in the first second or so after the port is created, and the first may be lost right after opening.
+- The public repository is github.com/mgrant0/mbox2, started from a single commit; the owner's PC has the history before
+  that on the local branch `history-backup`.
+
+## Goal
+Use the owner's full-size Mbox 2 (not a Mini) on Windows, mainly with Ableton Live. Ideally it would
+behave like their Scarlett Solo (ASIO and Windows audio). The PC has Visual Studio.
+
+## New direction: a virtual standard USB device (decided 2026-12-22)
+Goal: an open-source release that works in every Windows program, not only ASIO hosts. No own kernel driver: `src/mbox2usb`
+drives the real Mbox 2 through VBoxUSB and shows the computer a class-compliant USB device over USB/IP on 127.0.0.1;
+usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. MIDI, playback and recording of analog inputs 1 and 2 work.
+- Works, 2026-12-22, `mbox2usb.exe [--port 3241] [--loopback]`: `server.*` USB/IP 1.1.1 server, `device.h` descriptors (UAC1 +
+  MIDIStreaming, full speed, "Mbox 2 MIDI"), `usbmidi.h` event packets, `bridge.*` the real Mbox 2. Build: target mbox2usb in the `src/mbox2full` CMake project
+  (`build-full/Release/mbox2usb.exe`); its engine is used through `asio/midi_side.h`. The MIDI results below are from before playback.
+- `linuxtest.py` (WSL as root, loopback, Linux's own snd-usb-audio): 3 x 3000 random messages incl. SysEx unchanged, 3 attach/
+  detach rounds, 0.2 ms there and back. `wintest.py` (real Mbox 2, Uno cable, the script plays the USB/IP client): 4600 notes
+  intact, in 2.6 ms, out 1.7 ms median (3.9 max outside the burst), and a 600 note burst paced without loss.
+- Works on Windows 11 24H2 with usbip-win2 0.9.8.1 (2026-12-22; no restart was needed, drivers signed by Microsoft; Memory
+  Integrity was off, so untested with it on). Device Manager shows its own "Mbox 2 MIDI" endpoint. `mmtest.py FROM TO` (WinMM):
+  loopback 2000 notes + 1003 byte SysEx intact, 0.3-0.5 ms; real sockets through the Uno 2 x 1000 notes each way intact, in
+  2.6-2.7 ms, out 1.6-1.7 ms median, 4 ms max. All of the real-socket runs with the rtpMIDI port held open, while a new
+  teVirtualMIDI port was dead at the same moment: issue 1275 doesn't touch this device. MIDI In works in Live 12.4.17 (owner saw the scale on the track, Tap and LK on). MIDI Out from Live and hours of use: untried.
+- Playback, 2026-12-22 (stereo, 24-bit, 48 kHz, test ID 1209:0002): Windows' isochronous transfers are the buffer and are only
+  finished once the Mbox 2's clock has taken them, so Windows follows that clock and nothing is resampled. About 8 ms or more
+  stayed queued. `--stats` prints it every second; `--high-speed` is an unused fallback; `--record FILE --ppm N` with --loopback.
+  - Linux (`linuxplay.py`, loopback, both speeds): every frame in order at clocks of 0 and +-2000 ppm, buffers 10-100 ms.
+  - Windows, loopback (`winplay pattern`, `patterncheck.py`): exclusive mode, 5 s bit for bit intact, "Speakers (Mbox 2)".
+  - Windows, real Mbox 2 (`winplay tone`, shared mode): 6 s and 8 s, 0 gaps; during the second, 1000 notes each way intact (Uno,
+    in 2.9 ms, out 2.3 ms median). The owner heard the tone in the headphones. No blue screen in these few starts/stops.
+  - Untried: hours of use, sleep, unplugging, Live, Memory Integrity on, total latency.
+- Recording, 2026-12-22 (IF4, analog 1 and 2, stereo, 24-bit, 48 kHz; the test ID is now 1209:0003): the Mbox 2's clock fills
+  the computer's transfers, always 48 frames per packet; up to 20 ms is kept while none waits, more counts as a gap.
+  - Linux (`linuxrec.py`, both speeds, clocks 0 and +-2000 ppm, alone and while playing): no frame missing.
+  - Windows, loopback (`winrec count`): 5 s and 7 s bit for bit intact, also with `winplay pattern` at the same time.
+  - Windows, real Mbox 2 (`winrec level`): 5 s and 9 s without a break, the second with a tone the owner heard and 1000 MIDI notes
+    each way. Noise with nothing playing: about -94 dBFS rms. The owner then played into both inputs: 4 x 5 s, no breaks, peaks
+    up to -7 dBFS on 1 and 0 dBFS on 2 (clipped once, gain too high). Nobody has listened to a recording yet.
+  - Windows numbers the name ("Speakers (2- Mbox 2)") when the ID changes between versions, because it remembers the earlier device.
+    Removing those entries (`pnputil /remove-device`, endpoints first) made it "Speakers (Mbox 2)" again; a fixed ID avoids it.
+  - Not included: S/PDIF in, clock choice.
+- Automatic mode, 2026-12-22 (`auto.*`, `mbox2usb --auto`, `--stop`; installed as `mbox2usbw.exe`, the same without a window): Windows'
+  notice of a new USB device (CM_Register_Notification) starts it, a look every 15 s is the backup. It attaches with usbip.exe,
+  and detaches its own port when the Mbox 2 is gone, on --stop and before sleep. Retries after a failure: 5 s, doubling up to 60 s.
+  Settings and log are now under `Mbox2Usb`, not `Mbox2FullAsio`.
+  - Checked: waits while another program has the Mbox 2, refuses a second copy, stops within 0.2 s.
+  - Rehearsed with `--auto --loopback --drop 6 --port 3242`: 6 attaches, 5 forced losses (4 with streams open), no crash. Its stand-in
+    clock ticks about every 16 ms, so gaps in its log mean nothing.
+  - Real Mbox 2, installed copy: unplugged and back in the same socket, found at once, connected about 3 s later (its own startup).
+    S3 sleep: detached about 2 s before, connected about 6 s after waking. Hibernate (boot type 2): connected about 11 s after
+    waking. Playback and recording without gaps after all three; the owner heard the test tone after sleep and hibernate.
+  - Not yet: start at sign-in after a real restart, shutting down with fast startup, hours of use, Memory Integrity on.
+- `src/mbox2usb/install.ps1`, `uninstall.ps1`, guide `docs/mbox2-full/INSTALL.md`. install.ps1 ran on the owner's PC, where both helper
+  programs were installed and the driver bound: the winget and bind steps, a clean PC and uninstall.ps1 are untested.
+  usbipd's bind belongs to the USB socket; in another socket the installer has to run again.
+- The ASIO driver was uninstalled from the owner's PC on 2026-12-22, at the owner's request.
+- By hand: start `mbox2usb.exe`, then `& "C:\Program Files\USBip\usbip.exe" -t 3241 attach -r 127.0.0.1 -b 1-1 --once
+  --receive-mode low-latency`; to end, `usbip.exe detach -a` (all USB/IP devices) first, then stop mbox2usb.
+- usbip-win2 0.9.8.1 (`winget install vadimgrn.usbip-win2`) has a confirmed blue screen (PFN_LIST_CORRUPT 4E/9A, issue 209)
+  in its default receive mode, fixed after that release. ALWAYS attach with `--receive-mode low-latency`, which its author
+  confirms avoids it. Winget's other version, 0.9.7.8, has a memory corruption bug: don't use it.
+- mbox2usb and the ASIO driver can't have the Mbox 2 at the same time. Later the helper owns it and the ASIO driver talks to it.
+- Before a release: a USB ID of our own (1209:0003 is a pid.codes test ID; theirs are free for open source), GPL-3 like
+  the Mini project whose code is reused, .gitignore entries, an install script (winget: dorssel.usbipd-win, usbip-win2).
+- Firmware is the fallback only; the owner has no spare unit.
+
+## Direction
+Favoured: keep Avid's firmware (1.38) and write a user-mode ASIO driver on Microsoft's WinUSB. No
+flashing, no kernel code. Windows system audio would then need a virtual cable or Voicemeeter.
+Fallback: new firmware based on this repo (standard USB audio; needs wired recovery set up first).
+The owner had not yet said "go" to writing the test program; ask.
+
+## Safety
+- The Mini's firmware, Pi installer, hub and driver were removed from this repository on 2026-12-22; paths below that no longer exist
+  are in ItsMeATaco/mbox2-mini-open-firmware. They are for the Mini: do not run them on this unit. `pi/flash.sh`
+  writes Mini firmware unless given `--scan`. Over USB the Mini and full-size unit look the same on
+  Avid's firmware (0DBA:3000).
+- Interface 0 is Avid's DFU (download only, so the installed firmware can't be read out). Don't send
+  DFU requests from test programs.
+
+## Verified on the unit (from WSL, Linux 6.18)
+- 0DBA:3000, bcdDevice 1.38, bus powered 500 mA. Full dump: `lsusb-1.38.txt`, raw: `descriptors-1.38.bin`.
+- Linux's `snd-usb-audio` boot quirk succeeded on 1.38 ("Digidesign Mbox 2: 24bit 48kHz").
+- No audio has been played or recorded yet.
+
+| IF | Alts | Endpoints | Content |
+|----|------|-----------|---------|
+| 0 | 0 | none | DFU |
+| 1 | 0 | none | UAC1 audio control |
+| 2 | 0,2,3 | 03 OUT async, 83 feedback | stereo playback, 24-bit |
+| 3 | 0,2,3,6 | 04 OUT, 84 feedback | stereo playback, 24-bit; alt 6 = 16-bit IEC61937 AC-3 |
+| 4 | 0,2,3 | 85 IN (alt 2 async, alt 3 sync) | stereo capture, 24-bit |
+| 5 | 0,2,3 | 86 IN (alt 2 async, alt 3 sync) | stereo capture, 24-bit |
+| 6 | 0 | 81 int IN, 82 bulk IN, 02 bulk OUT | vendor MIDI (Linux: "midiman" type, out 02, in 81) |
+
+There is no alt setting 1. Rates are declared as the range 8000-48000. Max packet 296.
+
+## Not verified
+- Sample byte order is big-endian (Linux quirk table says S24_3BE).
+- IF3 is S/PDIF out (guess, from the AC-3 alt). Which of IF4/IF5 is analog is unknown.
+- Whether all four streams run at once (the chip has 1832 bytes of endpoint buffer).
+- Front-panel controls and phantom power work without any host software.
+
+## Startup sequence (from Linux `sound/usb/quirks.c`, snd_usb_mbox2_boot_quirk; re-read the source)
+1. Vendor IN: bmRequestType C0, bRequest 85, wValue 0001, wIndex 0, length 18. Reply byte 0: 01 =
+   loading (retry every 500 ms, up to 10 times), 02 = ready. The kernel requires config wTotalLength 646.
+2. Re-read the device descriptor, reset the configuration.
+3. `mbox2_setup_48_24_magic`: UAC1 sampling-frequency requests on endpoints 85, 86 and 03 (48000 =
+   80 BB 00). Its request direction bytes are odd; copy the source, or send normal SET_CUR (22/01).
+
+## Next step: test program
+1. Put WinUSB on the whole device in Device Manager (see `src/firstinstall` for how this repo does the
+   same for DFU). Reversible. It must cover all interfaces, not one child of the composite device.
+2. C++ probe: startup sequence, select alts, set 48 kHz, isochronous WinUSB transfers: tone to IF2
+   (byte-swapped, paced by the feedback endpoint), record IF4 and IF5 to WAV.
+3. Owner maps inputs and outputs by ear. Keep monitor levels low for the first tone.
+Then: ASIO driver (reuse the shell in `src/asio`, replace the WASAPI engine, 4 in / 4 out), MIDI in the
+same process (WinUSB handle is exclusive) bridged to a virtual MIDI port.
+
+## Firmware 1.43
+Not needed for the above. Official fix: some DAT decks locked to 44.1 kHz instead of 48 kHz when
+recording from the Mbox 2's S/PDIF input. Linux users also report noisy inputs or startup failures on older
+versions. Flashing is download-only DFU; a failure would need a wired EEPROM write to recover.
+Sources: https://duc.avid.com/home/forum/legacy-products/-003-mbox-2-digi-002-original-mbox-digi-001-win/176417-mbox-2-firmware-v1-43-dat-issue-fix?t=184549
+and https://www.zamaudio.com/?p=97
+
+## WSL attach (only for inspection; audio over USB/IP is unreliable)
+usbipd-win 5.3.0: `usbipd attach --wsl --busid 3-13`; give back with `usbipd detach --busid 3-13` and
+`usbipd unbind --busid 3-13`.

@@ -1,0 +1,112 @@
+// A USB/IP server (protocol 1.1.1) with one device: the virtual Mbox 2. A USB/IP client on the same computer
+// (usbip-win2 on Windows, vhci-hcd on Linux) plugs it in. Listens on 127.0.0.1 only: the protocol has no security.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace mbox2usb {
+
+class Server {
+ public:
+  // Event packets from the computer. Return false when there is no more room: they were taken, but the computer then
+  // has to wait for ReleaseOut(). Called on the connection's thread.
+  using OnOut = std::function<bool(const uint8_t* packets, size_t size)>;
+  using Log = std::function<void(const std::string&)>;
+
+  ~Server() { Stop(); }
+  void set_high_speed(bool on) { high_speed_ = on; }  // before Start()
+  bool Start(uint16_t port, OnOut on_out, Log log, std::string* error);
+  void Stop();
+  // Event packets to the computer; dropped while nothing has the device open. Any thread.
+  void Send(const uint8_t* packets, size_t size);
+  void ReleaseOut();
+  // The next `frames` of playback (stereo, 24-bit little-endian), silence where there is none. Whoever calls this is the
+  // clock: a transfer only finishes once it was taken here, and the computer sends the next one then.
+  void Pull(uint8_t* out, int frames);
+  struct PlayStats {
+    uint64_t frames = 0;  // of the computer's audio taken
+    uint64_t gaps = 0;    // times it came too late, in the middle of playing
+    int fewest = 0;       // frames left waiting at the worst moment since the last call
+    bool playing = false;
+  };
+  PlayStats play_stats();
+  // Recorded audio, in the format of Pull() and on the same clock; dropped while the computer isn't recording.
+  void Push(const uint8_t* in, int frames);
+  struct RecordStats {
+    uint64_t frames = 0;  // handed to the computer
+    uint64_t gaps = 0;    // times audio was lost because the computer didn't fetch it
+    bool recording = false;
+  };
+  RecordStats record_stats();
+  bool attached() const { return attached_; }
+
+ private:
+  struct Urb {
+    uint32_t sequence;
+    uint32_t length;
+  };
+  struct Playback {
+    uint32_t sequence;
+    std::vector<uint8_t> packets;  // the packet descriptors as received
+    uint32_t length;
+    std::vector<uint8_t> data;     // the packets' audio, joined
+    size_t taken;
+  };
+  struct Recording {
+    uint32_t sequence;
+    std::vector<uint8_t> packets;  // the packet descriptors as received
+    size_t bytes;                  // of audio needed to finish it
+  };
+  struct Client {
+    std::intptr_t socket;
+    std::thread thread;
+    std::atomic<bool> done{false};
+  };
+  void Accept();
+  void Serve(Client* client);
+  void Attached(std::intptr_t socket);
+  void Play(uint32_t sequence, uint32_t length, const std::vector<uint8_t>& data, std::vector<uint8_t> packets);
+  bool Control(const uint8_t setup[8], std::vector<uint8_t>* reply);
+  // With mutex_ held.
+  void Reply(uint32_t sequence, int32_t status, uint32_t actual, const uint8_t* data, size_t size);
+  void Deliver();
+  void DeliverRecording();
+
+  bool high_speed_ = false;
+  std::intptr_t listener_ = -1;
+  std::thread accept_;
+  std::vector<std::unique_ptr<Client>> clients_;  // accept thread; Stop() after it ended
+  std::atomic<bool> stop_{false}, attached_{false};
+  OnOut on_out_;
+  Log log_;
+
+  std::mutex mutex_;  // the attached connection: its socket for writing, and everything below
+  std::intptr_t socket_ = -1;
+  std::deque<Urb> reads_;            // IN transfers waiting for MIDI
+  std::deque<Urb> held_;             // OUT transfers finished once there is room
+  std::deque<uint8_t> to_computer_;  // event packets
+  uint8_t configuration_ = 0, play_alternate_ = 0;
+  std::deque<Playback> playback_;
+  size_t queued_ = 0;       // bytes of audio in playback_ not taken yet
+  bool started_ = false;    // audio is being taken; before that a little has to collect
+  bool ran_dry_ = false;    // it was, and ran out; a gap if more comes without a stop in between
+  int waited_ = 0;          // frames of silence since the first transfer
+  int64_t clock_ = 0;       // frames pulled altogether
+  PlayStats play_;
+  uint8_t record_alternate_ = 0;
+  std::deque<Recording> recordings_;  // transfers waiting for audio
+  std::deque<uint8_t> recorded_;      // audio waiting for a transfer or for the rest of one
+  bool losing_ = false;               // the computer isn't fetching; one gap until it does again
+  RecordStats record_;
+};
+
+}  // namespace mbox2usb
