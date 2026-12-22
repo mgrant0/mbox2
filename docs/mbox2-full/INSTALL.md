@@ -37,4 +37,5 @@ It starts when you sign in, and reconnects after unplugging or sleep.
 ```powershell
 powershell -ExecutionPolicy Bypass -File "C:\Program Files\Mbox2Usb\uninstall.ps1"
 ```
-It gives the Mbox 2 back to its normal driver, and shows how to remove the two helper programs.
+It gives the Mbox 2 back to its normal driver. It offers to remove the two helper programs if they were installed along with
+this and nothing else seems to use them.

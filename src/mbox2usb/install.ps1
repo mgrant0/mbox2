@@ -29,6 +29,7 @@ $usbip = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
 $usbipd = Join-Path $env:ProgramFiles 'usbipd-win\usbipd.exe'
 $taskName = 'Mbox 2 Open Driver'
 $repairName = 'Mbox 2 Open Driver startup'
+$settingsKey = 'HKLM:\SOFTWARE\Mbox2Usb'  # which helper programs were installed here, for uninstall.ps1
 
 if (-not $Elevated) {
     # Next to this script in a release, in the build folder when run from the source code.
@@ -37,9 +38,12 @@ if (-not $Elevated) {
     if (-not $program) { throw 'mbox2usbw.exe not found. Unpack the whole download, or build it first (see src\mbox2full\CMakeLists.txt).' }
     $program = (Resolve-Path $program).Path
     Write-Host 'Asking Windows for administrator rights...'
-    Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit',
-        '-File', "`"$PSCommandPath`"", '-Elevated', "`"$program`""
-    return
+    try { $process = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
+        '-File', "`"$PSCommandPath`"", '-Elevated', "`"$program`"" }
+    catch { Write-Host 'Windows did not get your permission, so nothing was changed.' -ForegroundColor Yellow; exit 1 }
+    if ($process.ExitCode) { Write-Host 'The installation was not finished.' -ForegroundColor Red; exit 1 }
+    Write-Host 'Installed.' -ForegroundColor Green
+    exit 0
 }
 
 function Get-Mbox { Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object InstanceId -like 'USB\VID_0DBA&PID_3000\*' }
@@ -51,6 +55,8 @@ function Install-Tool($id, $version, $file, $page) {
         & winget @arguments
     }
     if (-not (Test-Path $file)) { throw "$id isn't installed. Install it from $page, then run this again." }
+    New-Item $settingsKey -Force | Out-Null
+    New-ItemProperty $settingsKey -Name $id -Value 1 -PropertyType DWord -Force | Out-Null
 }
 
 try {
@@ -115,7 +121,10 @@ try {
     Write-Host "`nDone. Windows now has:" -ForegroundColor Green
     $sound | ForEach-Object { Write-Host "  $($_.FriendlyName)" }
     Write-Host "Choose it in Windows' sound settings or in your music program. It connects by itself from now on."
-    Write-Host 'You can close this window.'
+    Write-Host 'This window closes by itself.'
+    Start-Sleep 6
 } catch {
     Write-Host "`nNot finished: $_" -ForegroundColor Red
+    Read-Host 'Press Enter to close this window' | Out-Null
+    exit 1
 }

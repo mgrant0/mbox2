@@ -1,7 +1,10 @@
 <#
 .SYNOPSIS
     Undoes install.ps1: stops the program and removes it, and gives the Mbox 2 back to its normal driver.
-    Asks Windows for administrator rights. usbipd-win and usbip-win2 stay installed, as other programs may use them.
+    Asks Windows for administrator rights.
+
+    usbipd-win and usbip-win2: Windows doesn't know which programs need them. This offers to remove one only if install.ps1
+    installed it and nothing else is seen using it (another shared or connected device). Otherwise it stays.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File "C:\Program Files\Mbox2Usb\uninstall.ps1"
@@ -13,13 +16,35 @@ $ErrorActionPreference = 'Stop'
 $installDir = Join-Path $env:ProgramFiles 'Mbox2Usb'
 $target = Join-Path $installDir 'mbox2usbw.exe'
 $usbipd = Join-Path $env:ProgramFiles 'usbipd-win\usbipd.exe'
+$usbip = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
 $taskName = 'Mbox 2 Open Driver'
+$settingsKey = 'HKLM:\SOFTWARE\Mbox2Usb'
 
 if (-not $Elevated) {
     Write-Host 'Asking Windows for administrator rights...'
-    Start-Process powershell -Verb RunAs -WorkingDirectory $env:SystemRoot -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit',
-        '-File', "`"$PSCommandPath`"", '-Elevated'
-    return
+    try { $process = Start-Process powershell -Verb RunAs -WorkingDirectory $env:SystemRoot -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
+        '-File', "`"$PSCommandPath`"", '-Elevated' }
+    catch { Write-Host 'Windows did not get your permission, so nothing was changed.' -ForegroundColor Yellow; exit 1 }
+    if ($process.ExitCode) { Write-Host 'Uninstalling was not finished.' -ForegroundColor Red; exit 1 }
+    Write-Host 'Uninstalled.' -ForegroundColor Green
+    exit 0
+}
+
+# Signs that someone else uses a helper program. If in doubt, yes.
+function Test-UsbipdInUse {
+    try { return [bool](& $usbipd state | ConvertFrom-Json).Devices.Where({ ($_.PersistedGuid -or $_.ClientIPAddress) -and $_.InstanceId -notlike 'USB\VID_0DBA&PID_3000\*' }) }
+    catch { return $true }
+}
+function Test-UsbipInUse {
+    try { return [bool]((& $usbip port) -match '^Port ') } catch { return $true }
+}
+function Remove-Helper($id, $name, $file, $in_use) {
+    if (-not (Test-Path $file)) { return }
+    if (-not (Get-ItemProperty $settingsKey -ErrorAction SilentlyContinue).$id) { Write-Host "$name stays: it wasn't installed by this installer."; return }
+    if ($in_use) { Write-Host "$name stays: another device is using it."; return }
+    if ((Read-Host "$name was installed for the Mbox 2, and nothing else seems to use it. Remove it too? (y/N)") -notmatch '^\s*y') { return }
+    & winget uninstall --exact --id $id
+    if (Test-Path $file) { Write-Host "$name is still there. Remove it in Windows' settings, under Apps." -ForegroundColor Yellow }
 }
 
 try {
@@ -41,10 +66,13 @@ try {
             try { Remove-Item $folder -Recurse -Force } catch { if ($i -ge 5) { throw }; Start-Sleep 1 }
         }
     }
-    Write-Host "`nUninstalled." -ForegroundColor Green
-    Write-Host 'If nothing else needs them, remove the two helper programs with:'
-    Write-Host '  winget uninstall vadimgrn.usbip-win2'
-    Write-Host '  winget uninstall dorssel.usbipd-win'
+    if (Test-Path $usbip) { Remove-Helper 'vadimgrn.usbip-win2' 'usbip-win2' $usbip (Test-UsbipInUse) }
+    if (Test-Path $usbipd) { Remove-Helper 'dorssel.usbipd-win' 'usbipd-win' $usbipd (Test-UsbipdInUse) }
+    if (Test-Path $settingsKey) { Remove-Item $settingsKey -Recurse -Force }
+    Write-Host "`nUninstalled. This window closes by itself." -ForegroundColor Green
+    Start-Sleep 6
 } catch {
     Write-Host "Not finished: $_" -ForegroundColor Red
+    Read-Host 'Press Enter to close this window' | Out-Null
+    exit 1
 }

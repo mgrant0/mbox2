@@ -125,8 +125,11 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - Second real restart, with the fix: VBoxUSB failed again at boot, was repaired, and the Mbox 2 was connected 11 s after Explorer
     started; the owner saw it appear.
   - Not yet: shutting down with fast startup, hours of use, Memory Integrity on.
-- `src/mbox2usb/install.ps1`, `uninstall.ps1`, guide `docs/mbox2-full/INSTALL.md`. install.ps1 ran on the owner's PC, where both helper
-  programs were installed and the driver bound: the winget and bind steps, a clean PC and uninstall.ps1 are untested.
+- `src/mbox2usb/install.ps1`, `uninstall.ps1`, guide `docs/mbox2-full/INSTALL.md`. Full round on the owner's PC, 2026-12-22: uninstall
+  (program, both tasks, log gone; Mbox 2 back on its earlier driver), then install including the bind, 26 s, all working. Their
+  windows close by themselves unless something failed. Untested: the winget downloads (a PC without the helpers), and the new part
+  of uninstall.ps1 that offers to remove a helper. Windows records no dependencies, so it offers that only if install.ps1 installed
+  the helper (HKLM\Software\Mbox2Usb) and no other device is shared (usbipd) or connected (usbip-win2) through it.
   usbipd's bind belongs to the USB socket; in another socket the installer has to run again.
 - The ASIO driver was uninstalled from the owner's PC on 2026-12-22, at the owner's request.
 - By hand: start `mbox2usb.exe`, then `& "C:\Program Files\USBip\usbip.exe" -t 3241 attach -r 127.0.0.1 -b 1-1 --once
