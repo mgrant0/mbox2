@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <cfgmgr32.h>
 #include <powrprof.h>
+#include <setupapi.h>
 // clang-format on
 
 #include <algorithm>
@@ -225,7 +226,11 @@ int RunAuto(const AutoOptions& options) {
         Say("waiting for the Mbox 2 to be plugged in");
         continue;
       }
-      if (_stricmp(state.service.c_str(), "VBoxUSB") || state.problem) {
+      if (!_stricmp(state.service.c_str(), "VBoxUSB") && state.problem) {
+        Say("waiting: the Mbox 2's USB driver didn't start (code " + std::to_string(state.problem) + "). If this lasts, unplug the Mbox 2 and plug it in again.");
+        continue;
+      }
+      if (_stricmp(state.service.c_str(), "VBoxUSB")) {
         Say("waiting: the Mbox 2 is in a USB socket that isn't set up. Use the previous one, or run the installer again.");
         continue;
       }
@@ -244,6 +249,46 @@ int RunAuto(const AutoOptions& options) {
   if (power) PowerUnregisterSuspendResumeNotification(power);
   CloseHandle(running);
   return 0;
+}
+
+int RepairDriver() {
+  bool monitor = false;
+  if (const SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
+    for (int i = 0; i < 480 && !monitor; ++i) {  // 2 minutes
+      if (i) Sleep(250);
+      if (const SC_HANDLE service = OpenServiceW(manager, L"VBoxUSBMon", SERVICE_QUERY_STATUS)) {
+        SERVICE_STATUS status{};
+        monitor = QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_RUNNING;
+        CloseServiceHandle(service);
+      }
+    }
+    CloseServiceHandle(manager);
+  }
+  if (!monitor) {
+    Log("repair: VBoxUSBMon isn't running");
+    return 1;
+  }
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    const probe::DeviceState state = probe::FindDevice();
+    if (!state.present || _stricmp(state.service.c_str(), "VBoxUSB") || !state.problem) {
+      Log("repair: %s", attempt ? "the driver runs now" : "nothing to do");
+      return 0;
+    }
+    Log("repair: starting the driver again (code %lu)", state.problem);
+    const HDEVINFO set = SetupDiCreateDeviceInfoList(nullptr, nullptr);
+    SP_DEVINFO_DATA device{};
+    device.cbSize = sizeof device;
+    SP_PROPCHANGE_PARAMS change{{sizeof(SP_CLASSINSTALL_HEADER), DIF_PROPERTYCHANGE}, DICS_PROPCHANGE, DICS_FLAG_CONFIGSPECIFIC, 0};
+    if (!SetupDiOpenDeviceInfoA(set, state.instance.c_str(), nullptr, 0, &device) ||
+        !SetupDiSetClassInstallParamsW(set, &device, &change.ClassInstallHeader, sizeof change) || !SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set, &device)) {
+      Log("repair: %s", probe::Win32Text(GetLastError()).c_str());
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    Sleep(1000);
+  }
+  const bool ok = !probe::FindDevice().problem;
+  Log("repair: %s", ok ? "the driver runs now" : "the driver still doesn't run");
+  return ok ? 0 : 2;
 }
 
 int StopAuto() {

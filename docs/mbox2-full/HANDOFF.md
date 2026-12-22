@@ -117,7 +117,14 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - Real Mbox 2, installed copy: unplugged and back in the same socket, found at once, connected about 3 s later (its own startup).
     S3 sleep: detached about 2 s before, connected about 6 s after waking. Hibernate (boot type 2): connected about 11 s after
     waking. Playback and recording without gaps after all three; the owner heard the test tone after sleep and hibernate.
-  - Not yet: start at sign-in after a real restart, shutting down with fast startup, hours of use, Memory Integrity on.
+  - First real restart failed: the program started at sign-in, before Explorer, but VBoxUSB had failed 11 s earlier (code 37, status
+    C0000034, System event 219). It needs `\Device\VBoxUSBMon`, which only appears when usbipd's service starts VBoxUSBMon, after
+    Windows has set up USB. So with the Mbox 2 plugged in this can happen at any full start; not after sleep or hibernate.
+    Fix: `--repair`, run at every start as SYSTEM by the task "Mbox 2 Open Driver startup", waits for VBoxUSBMon and restarts the
+    device (DICS_PROPCHANGE). By the installer it took about 1 s. A normal user can't see that task ("access denied").
+  - Second real restart, with the fix: VBoxUSB failed again at boot, was repaired, and the Mbox 2 was connected 11 s after Explorer
+    started; the owner saw it appear.
+  - Not yet: shutting down with fast startup, hours of use, Memory Integrity on.
 - `src/mbox2usb/install.ps1`, `uninstall.ps1`, guide `docs/mbox2-full/INSTALL.md`. install.ps1 ran on the owner's PC, where both helper
   programs were installed and the driver bound: the winget and bind steps, a clean PC and uninstall.ps1 are untested.
   usbipd's bind belongs to the USB socket; in another socket the installer has to run again.

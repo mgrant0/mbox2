@@ -12,5 +12,9 @@ struct AutoOptions {
 // Runs until StopAuto(), possibly from another process. Writes to %LOCALAPPDATA%\Mbox2Usb\driver.log.
 int RunAuto(const AutoOptions& options);
 int StopAuto();  // 0 once it has ended or if none was running
+// At Windows' start VBoxUSB is loaded before the driver it needs, VBoxUSBMon, and fails if the Mbox 2 is plugged in. This waits
+// for VBoxUSBMon, which usbipd's service starts, and starts the Mbox 2's driver again. Needs administrator rights; the installer
+// has it run at every start. 0 if the driver runs or there is no Mbox 2.
+int RepairDriver();
 
 }  // namespace mbox2usb

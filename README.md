@@ -10,7 +10,7 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | Playback, main outputs | Works, 24-bit, 48 kHz |
 | Recording, inputs 1 and 2 | Works, 24-bit, 48 kHz |
 | MIDI in and out | Works |
-| Reconnecting after unplugging, sleep and hibernate | Works |
+| Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
 | Low delay in DAWs (ASIO) | Not yet alongside this |
 | S/PDIF input, other sample rates | Not yet |
 

@@ -9,7 +9,8 @@
     2. Puts the VirtualBox USB driver on the Mbox 2. Windows ties that to the USB socket: after moving the Mbox 2 to
        another socket, run this again. Avid's own driver can't use the Mbox 2 until uninstall.ps1 has run.
     3. Copies mbox2usbw.exe to C:\Program Files\Mbox2Usb and starts it at every sign-in, without administrator rights
-       (Task Scheduler, "Mbox 2 Open Driver").
+       (Task Scheduler, "Mbox 2 Open Driver"). A second task, "Mbox 2 Open Driver startup", runs for a moment when Windows
+       starts: Windows loads the USB driver too early then, and this starts it again. That one has system rights.
     Nothing is written to the Mbox 2: its firmware stays as it is.
 
 .EXAMPLE
@@ -27,6 +28,7 @@ $target = Join-Path $installDir 'mbox2usbw.exe'
 $usbip = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
 $usbipd = Join-Path $env:ProgramFiles 'usbipd-win\usbipd.exe'
 $taskName = 'Mbox 2 Open Driver'
+$repairName = 'Mbox 2 Open Driver startup'
 
 if (-not $Elevated) {
     # Next to this script in a release, in the build folder when run from the source code.
@@ -78,7 +80,7 @@ try {
         for ($i = 0; $i -lt 20 -and (Get-Service-Of (Get-Mbox)) -ne 'VBoxUSB'; ++$i) { Start-Sleep 1 }
         if ((Get-Service-Of (Get-Mbox)) -ne 'VBoxUSB') { throw 'The driver did not start. Unplug the Mbox 2, plug it into the same socket and run this again.' }
     }
-    Write-Host 'The driver is running.'
+    Write-Host 'The driver is in place.'
 
     Write-Host "`n3. Program" -ForegroundColor Cyan
     New-Item -ItemType Directory -Force $installDir | Out-Null
@@ -87,6 +89,12 @@ try {
         try { Copy-Item $Elevated $target -Force; break } catch { if ($i -ge 5) { throw }; Start-Sleep 1 }
     }
     Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $installDir -Force
+    Register-ScheduledTask -TaskName $repairName -Action (New-ScheduledTaskAction -Execute $target -Argument '--repair') `
+        -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount) `
+        -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -Priority 4) `
+        -Force -Description "Starts the Mbox 2's USB driver again if it failed while Windows was starting." | Out-Null
+    $repair = Start-Process $target -ArgumentList '--repair' -Wait -PassThru
+    if ($repair.ExitCode) { throw 'The USB driver does not start. Unplug the Mbox 2, plug it into the same socket and run this again.' }
     $action = New-ScheduledTaskAction -Execute $target -Argument '--auto'
     $trigger = New-ScheduledTaskTrigger -AtLogOn
     $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited  # whoever signs in

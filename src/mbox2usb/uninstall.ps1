@@ -24,9 +24,11 @@ if (-not $Elevated) {
 
 try {
     if (Test-Path $target) { Start-Process $target -ArgumentList '--stop' -Wait }
-    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-        Stop-ScheduledTask -TaskName $taskName
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+    foreach ($name in $taskName, "$taskName startup") {
+        if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+            Stop-ScheduledTask -TaskName $name
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false
+        }
     }
     Write-Host 'Stopped; it no longer starts at sign-in.'
     if (Test-Path $usbipd) {
