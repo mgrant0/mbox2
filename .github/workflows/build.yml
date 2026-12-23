@@ -1,0 +1,47 @@
+# Builds the programs and the download package. Every run keeps the package for a while under Actions; a tag like v0.1 also makes a
+# draft release with it, which only the owner sees until they publish it.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Build
+        run: |
+          cmake -S src/mbox2full -B build-full -A x64
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build-full --config Release --parallel
+      # The other tests need a Mbox 2, or steadier timing than a shared build machine has.
+      - name: Test the sample rate conversion
+        run: build-full/Release/resampletest.exe
+      - name: Package
+        shell: powershell
+        run: ./src/mbox2usb/package.ps1 -Version '${{ github.ref_type == 'tag' && github.ref_name || github.sha }}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: Mbox2-Windows
+          path: build-full/package/*.zip*
+          if-no-files-found: error
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: Mbox2-Windows
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" *.zip* --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "Mbox 2 on Windows $TAG" --notes "Unpack the zip and run Install.cmd. Read README.txt first."

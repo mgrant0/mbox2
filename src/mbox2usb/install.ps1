@@ -102,6 +102,7 @@ try {
     Get-ChildItem $installDir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
     if (Test-Path $asio) { Move-Item $asio "$asio.$(Get-Random).old" }
     Copy-Item (Join-Path (Split-Path $Elevated) 'mbox2fullasio.dll') $asio
+    Get-ChildItem $installDir | Unblock-File  # else Windows may ask about every start of a downloaded program
     if ((Start-Process regsvr32 -ArgumentList '/s', "`"$asio`"" -Wait -PassThru).ExitCode) { throw 'Windows did not accept the ASIO driver.' }
     Register-ScheduledTask -TaskName $repairName -Action (New-ScheduledTaskAction -Execute $target -Argument '--repair') `
         -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount) `

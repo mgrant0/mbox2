@@ -44,7 +44,9 @@ bool Case(int from, int to, double hz, double folded, double lowest_error, bool 
       const double a = 2 * kPi * folded * i / to, sn = std::sin(a), cs = std::cos(a), v = x[static_cast<size_t>(i)];
       s += v * sn, c += v * cs, ss += sn * sn, cc += cs * cs, sc += sn * cs;
     }
-    const double d = ss * cc - sc * sc, a = (s * cc - c * sc) / d, b = (c * ss - s * sc) / d;
+    const double d = ss * cc - sc * sc;
+    if (d <= 0) return false;
+    const double a = (s * cc - c * sc) / d, b = (c * ss - s * sc) / d;
     for (int i = 0; i < n; ++i) {
       const double t = 2 * kPi * folded * i / to, e = x[static_cast<size_t>(i)] - a * std::sin(t) - b * std::cos(t);
       total += e * e;

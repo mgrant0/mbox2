@@ -141,7 +141,10 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   of uninstall.ps1 that offers to remove a helper. Windows records no dependencies, so it offers that only if install.ps1 installed
   the helper (HKLM\Software\Mbox2Usb) and no other device is shared (usbipd) or connected (usbip-win2) through it.
   usbipd's bind belongs to the USB socket; in another socket the installer has to run again.
-- The ASIO driver was uninstalled from the owner's PC on 2026-12-22, at the owner's request.
+- Package: `src/mbox2usb/package.ps1` makes the zip users get; `.github/workflows/build.yml` runs it on every push (kept under Actions)
+  and for a tag `v*` makes a DRAFT release. Don't publish one while the device uses 1209:0003: pid.codes only allows that ID for
+  private tests. The programs aren't signed.
+- The first ASIO driver was uninstalled from the owner's PC on 2026-12-22, at the owner's request.
 - By hand: start `mbox2usb.exe`, then `& "C:\Program Files\USBip\usbip.exe" -t 3241 attach -r 127.0.0.1 -b 1-1 --once
   --receive-mode low-latency`; to end, `usbip.exe detach -a` (all USB/IP devices) first, then stop mbox2usb.
 - usbip-win2 0.9.8.1 (`winget install vadimgrn.usbip-win2`) has a confirmed blue screen (PFN_LIST_CORRUPT 4E/9A, issue 209)

@@ -7,14 +7,15 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 
 | | |
 |---|---|
-| Playback, main outputs | Works, 24-bit, 48 kHz |
-| Recording, inputs 1 and 2 | Works, 24-bit, 48 kHz |
+| Playback, main outputs | Works, 24-bit; 48 kHz in Windows, 44.1 or 48 kHz in ASIO programs |
+| Recording, inputs 1 and 2 | Works, the same |
 | MIDI in and out | Works |
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
-| Low delay in music programs (ASIO, 44.1 and 48 kHz, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
-| S/PDIF input, other sample rates | Not yet |
+| Low delay in music programs (ASIO, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
+| S/PDIF output | Works, same sound as the main outputs |
+| S/PDIF input, in ASIO programs | Built, but not tested with a real device yet |
 
-**[How to install it](docs/mbox2-full/INSTALL.md)**. There is no ready-made download yet, so you have to build it first, with Visual
+**[How to install it](docs/mbox2-full/INSTALL.md)**. There is no ready-made release yet, so you have to build it first, with Visual
 Studio 2022 or later (C++ workload):
 
 ```powershell

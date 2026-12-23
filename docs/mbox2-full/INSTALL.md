@@ -20,7 +20,7 @@ meanwhile. One program at a time can use the ASIO driver.
 
 ## Install
 1. Plug the Mbox 2 into the USB socket you want to keep using.
-2. Open PowerShell in the folder with `install.ps1` and run:
+2. From an unpacked download: double-click `Install.cmd`. From the source code: open PowerShell in `src\mbox2usb` and run:
    ```powershell
    powershell -ExecutionPolicy Bypass -File install.ps1
    ```
