@@ -22,28 +22,54 @@ Share::~Share() {
   if (shared_) UnmapViewOfFile(shared_);
   if (memory_) CloseHandle(memory_);
   if (tick_) CloseHandle(tick_);
+  if (request_) CloseHandle(request_);
 }
 
-bool Share::Start(int input_latency, int output_latency) {
+bool Share::Start(int input_latency, int output_latency, int rate) {
   if (!shared_) {
     if (!memory_) memory_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), kSharedMemory);
     if (!tick_) tick_ = CreateEventW(nullptr, FALSE, FALSE, kSharedTick);
-    if (memory_ && tick_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
+    if (!request_) request_ = CreateEventW(nullptr, FALSE, FALSE, kSharedRequest);
+    if (memory_ && tick_ && request_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
     if (!shared_) return false;
   }
   // A driver may still hold the memory from before: only `position` going on from there keeps its old output in the past.
   shared_->input_latency = input_latency;
   shared_->output_latency = output_latency;
+  shared_->rate = rate;
   had_output_ = false;
   ++shared_->session;
   shared_->alive = 1;
+  shared_->switching = 0;
   return true;
 }
 
 void Share::Stop() {
   if (!shared_) return;
   shared_->alive = 0;
+  shared_->switching = 0;
   SetEvent(tick_);
+}
+
+void Share::Switching() {
+  if (!shared_) return;
+  shared_->switching = 1;
+  shared_->alive = 0;
+  SetEvent(tick_);
+}
+
+int Share::Wanted(DWORD ms) {
+  if (!shared_) {
+    Sleep(ms);
+    return 0;
+  }
+  WaitForSingleObject(request_, ms);
+  const int wanted = shared_->wanted;
+  if (wanted != 44100 && wanted != 48000) return 0;
+  const HANDLE client = OpenMutexW(SYNCHRONIZE, FALSE, kSharedClient);  // gone if the music program crashed
+  if (!client) return 0;
+  CloseHandle(client);
+  return wanted;
 }
 
 void Share::Turn(const uint8_t* input, uint8_t* output, uint64_t late, uint64_t gaps) {

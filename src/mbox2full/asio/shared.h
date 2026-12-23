@@ -14,9 +14,10 @@ namespace mbox2::asio {
 #ifndef MBOX2_SHARED_NAME  // sharetest has its own, to leave the running program alone
 #define MBOX2_SHARED_NAME L"asio"
 #endif
-inline constexpr wchar_t kSharedMemory[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-memory-1";
-inline constexpr wchar_t kSharedTick[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-tick-1";
-inline constexpr wchar_t kSharedClient[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-client-1";  // exists while a driver is connected: one at a time
+inline constexpr wchar_t kSharedMemory[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-memory-2";
+inline constexpr wchar_t kSharedTick[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-tick-2";
+inline constexpr wchar_t kSharedRequest[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-request-2";  // `wanted` changed
+inline constexpr wchar_t kSharedClient[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-client-2";  // exists while a driver is connected: one at a time
 
 inline constexpr int kSharedBlock = 64;  // frames per turn
 inline constexpr int kSharedFrameBytes = 6;  // stereo, 24-bit little-endian
@@ -25,12 +26,15 @@ inline constexpr int64_t kSharedRing = 16384;  // frames, a power of two
 struct Shared {
   // Written by the program.
   std::atomic<uint32_t> alive;    // the Mbox 2 is streaming
+  std::atomic<uint32_t> switching;  // not alive for a moment, to change the rate
+  std::atomic<int32_t> rate;      // Hz
   std::atomic<uint32_t> session;  // counts the times it started
   std::atomic<int32_t> input_latency, output_latency;  // the program's own part, for blocks of kSharedBlock
   std::atomic<int64_t> position;  // frames so far; never goes back, also from one session to the next
   std::atomic<uint64_t> dry;      // times the driver's output came too late
   std::atomic<uint64_t> device_late, device_gaps;  // Engine::Stats late_periods, capture_gaps
   // Written by the driver.
+  std::atomic<int32_t> wanted;    // the rate it needs, 0 when it has gone
   std::atomic<uint32_t> running;  // it is sending output
   std::atomic<int64_t> out_begin, out_end;  // the frames there is output for: set begin first, read end first
   uint8_t input[kSharedRing * kSharedFrameBytes];

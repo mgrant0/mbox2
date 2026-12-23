@@ -24,7 +24,8 @@ class Link {
   Link& operator=(const Link&) = delete;
 
   bool Find(std::string* error);  // whether the program runs and has the Mbox 2
-  bool Open(int frames, Engine::Client* client, std::string* error);
+  // Has the program change the Mbox 2's rate if needed, which takes about half a second.
+  bool Open(int frames, int hz, Engine::Client* client, std::string* error);
   void Start();
   void Stop();  // on return, Process() is not running and won't be called again until Start()
   void Close();
@@ -44,7 +45,7 @@ class Link {
   void LogDropouts();
 
   Shared* shared_ = nullptr;
-  HANDLE memory_ = nullptr, tick_ = nullptr, claim_ = nullptr;
+  HANDLE memory_ = nullptr, tick_ = nullptr, request_ = nullptr, claim_ = nullptr;
   Engine::Client* client_ = nullptr;
   int frames_ = 0;
   uint32_t session_ = 0;

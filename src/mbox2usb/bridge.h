@@ -1,3 +1,4 @@
+// Windows' side always runs at 48 kHz. While a music program has the Mbox 2 at 44.1 kHz through ASIO, Windows' audio is converted.
 // The real Mbox 2 behind the virtual device: the ASIO driver's engine (src/mbox2full/asio) with the virtual device's
 // playback, recording and MIDI in the place of a DAW's.
 #pragma once
@@ -5,10 +6,14 @@
 #include <atomic>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "asio/engine.h"
 #include "device.h"
+#include "resample.h"
 #include "server.h"
 #include "share.h"
 
@@ -25,6 +30,8 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   mbox2::asio::Engine::Stats stats() const { return engine_.stats(); }
 
  private:
+  void WatchRate();
+  void ChangeRate(int hz);
   void Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t position, int64_t time_ns) override;
   void DeviceLost() override;
   void Attach(bool attached) override;
@@ -34,7 +41,10 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   Server* server_;
   Share share_;
   mbox2::asio::Engine engine_;
-  std::atomic<bool> lost_{false};
+  std::atomic<bool> lost_{false}, quit_{false};
+  std::thread watcher_;
+  std::optional<Resampler> to_windows_, from_windows_;  // only at 44.1 kHz
+  std::vector<uint8_t> converted_;
   std::mutex mutex_;
   std::deque<uint8_t> to_mbox_;  // MIDI bytes
   bool attached_ = false, computer_waits_ = false;

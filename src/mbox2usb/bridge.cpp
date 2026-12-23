@@ -1,5 +1,7 @@
 #include "bridge.h"
 
+#include <timeapi.h>
+
 #include <algorithm>
 #include <vector>
 
@@ -9,6 +11,8 @@
 namespace mbox2usb {
 namespace {
 constexpr int kFrames = mbox2::asio::kMinFrames;  // per turn; the computer's transfers are the real buffer
+constexpr DWORD kRateLook = 250;
+constexpr ULONGLONG kRateBack = 2000;  // ms; music programs often close the driver just to open it again
 constexpr size_t kRoom = 96;  // MIDI bytes waiting (about 30 ms at MIDI's speed) before the computer has to wait
 static_assert(kFrameBytes == mbox2::asio::kFrameBytes);
 static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio::kSharedFrameBytes);
@@ -16,22 +20,89 @@ static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio
 
 bool Bridge::Start(std::string* error) {
   if (!engine_.Open(kFrames, false, this, this, error)) return false;
-  if (!share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames))) mbox2::asio::Log("no memory to share with the ASIO driver");
+  if (!share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames), engine_.rate())) mbox2::asio::Log("no memory to share with the ASIO driver");
   engine_.Start();
+  quit_ = false;
+  watcher_ = std::thread([this] { WatchRate(); });
   return true;
 }
 
 void Bridge::Stop() {
+  quit_ = true;
+  if (watcher_.joinable()) watcher_.join();
   share_.Stop();
   engine_.Stop();
   engine_.Close();
 }
 
 void Bridge::Process(const uint8_t* input, const uint8_t*, uint8_t* output, int frames, int64_t, int64_t) {
-  server_->Push(input, frames);
-  server_->Pull(output, frames);
+  if (to_windows_) {
+    to_windows_->Put(input, frames);
+    int count = to_windows_->Ready();
+    converted_.resize(static_cast<size_t>(count) * kFrameBytes);
+    to_windows_->Take(converted_.data(), count);
+    server_->Push(converted_.data(), count);
+    count = from_windows_->Missing(frames);
+    converted_.resize(static_cast<size_t>(count) * kFrameBytes);
+    server_->Pull(converted_.data(), count);
+    from_windows_->Put(converted_.data(), count);
+    from_windows_->Take(output, frames);
+  } else {
+    server_->Push(input, frames);
+    server_->Pull(output, frames);
+  }
   const auto s = engine_.stats();
   share_.Turn(input, output, s.late_periods, s.capture_gaps);
+}
+
+void Bridge::WatchRate() {
+  ULONGLONG idle_since = GetTickCount64();
+  while (!quit_) {
+    const int wanted = share_.Wanted(kRateLook);
+    const ULONGLONG now = GetTickCount64();
+    if (wanted) idle_since = now;
+    if (quit_ || lost_) continue;
+    if (wanted && wanted != engine_.rate()) ChangeRate(wanted);
+    else if (!wanted && engine_.rate() != mbox2::asio::kRate && now - idle_since > kRateBack) ChangeRate(mbox2::asio::kRate);
+  }
+}
+
+void Bridge::ChangeRate(int hz) {
+  mbox2::asio::Log("changing to %d Hz", hz);
+  share_.Switching();
+  engine_.Stop();
+  // Windows' streams go on meanwhile, in silence, so its drivers notice nothing.
+  std::atomic<bool> done{false};
+  std::thread filler([&] {
+    std::vector<uint8_t> block(static_cast<size_t>(kFramesPerMs) * kFrameBytes);
+    const DWORD start = timeGetTime();
+    for (DWORD n = 0; !done; Sleep(1)) {
+      for (; n < timeGetTime() - start; ++n) {
+        std::fill(block.begin(), block.end(), uint8_t{0});
+        server_->Push(block.data(), kFramesPerMs);
+        server_->Pull(block.data(), kFramesPerMs);
+      }
+    }
+  });
+  engine_.Close();
+  if (hz == mbox2::asio::kRate) {
+    to_windows_.reset();
+    from_windows_.reset();
+  } else {
+    to_windows_.emplace(hz, mbox2::asio::kRate);
+    from_windows_.emplace(mbox2::asio::kRate, hz);
+  }
+  std::string error;
+  const bool ok = engine_.Open(kFrames, false, this, this, &error, hz);
+  done = true;
+  filler.join();
+  if (!ok || lost_) {
+    mbox2::asio::Log("the rate change failed: %s", error.c_str());
+    DeviceLost();  // everything starts over
+    return;
+  }
+  share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames), hz);
+  engine_.Start();
 }
 
 void Bridge::DeviceLost() {

@@ -43,6 +43,15 @@ long PreferredFrames() {
   return static_cast<long>(value);
 }
 
+bool RateAllowed(double rate) { return rate == kRate || rate == kOtherRate; }
+
+// The last rate a host set, for hosts that ask before they set one.
+int SavedRate() {
+  DWORD value = 0, size = sizeof value;
+  RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"SampleRate", RRF_RT_REG_DWORD, nullptr, &value, &size);
+  return RateAllowed(value) ? static_cast<int>(value) : kRate;
+}
+
 }  // namespace
 
 HRESULT Driver::Create(REFIID riid, void** object) {
@@ -53,7 +62,7 @@ HRESULT Driver::Create(REFIID riid, void** object) {
   return hr;
 }
 
-Driver::Driver() { ModuleAddRef(); }
+Driver::Driver() : rate_(SavedRate()) { ModuleAddRef(); }
 
 Driver::~Driver() {
   disposeBuffers();
@@ -157,17 +166,26 @@ ASIOError Driver::getBufferSize(long* min_size, long* max_size, long* preferred,
 
 ASIOError Driver::canSampleRate(ASIOSampleRate rate) {
   if (!initialized_) return ASE_NotPresent;
-  return rate == kRate ? ASE_OK : ASE_NoClock;
+  return RateAllowed(rate) ? ASE_OK : ASE_NoClock;
 }
 
 ASIOError Driver::getSampleRate(ASIOSampleRate* rate) {
   if (!initialized_) return ASE_NotPresent;
   if (!rate) return ASE_InvalidParameter;
-  *rate = kRate;
+  *rate = rate_;
   return ASE_OK;
 }
 
-ASIOError Driver::setSampleRate(ASIOSampleRate rate) { return canSampleRate(rate); }
+ASIOError Driver::setSampleRate(ASIOSampleRate rate) {
+  if (const ASIOError error = canSampleRate(rate); error != ASE_OK) return error;
+  if (rate == rate_) return ASE_OK;
+  rate_ = static_cast<int>(rate);
+  const DWORD value = static_cast<DWORD>(rate_);
+  RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"SampleRate", REG_DWORD, &value, sizeof value);
+  Log("sample rate set to %d", rate_);
+  if (callbacks_) Tell(kAsioResetRequest);  // it takes effect when the buffers are created again
+  return ASE_OK;
+}
 
 ASIOError Driver::getClockSources(ASIOClockSource* clocks, long* count) {
   if (!clocks || !count || *count < 1) return ASE_InvalidParameter;
@@ -231,13 +249,13 @@ ASIOError Driver::createBuffers(ASIOBufferInfo* infos, long count, long frames, 
   callbacks_ = callbacks;
   frames_ = frames;
   time_info_ = HostSupports(kAsioSupportsTimeInfo) && callbacks->asioMessage(kAsioSupportsTimeInfo, 0, nullptr, nullptr) == 1;
-  if (!engine_.Open(frames, this, &error_)) {
+  if (!engine_.Open(frames, rate_, this, &error_)) {
     disposeBuffers();
     return ASE_HWMalfunction;
   }
   error_.clear();
-  Log("createBuffers: %ld channels, %ld frames (%.2f ms), %s; latencies in %d, out %d frames", count, frames,
-      frames * 1000.0 / kRate, time_info_ ? "time info" : "plain bufferSwitch", engine_.input_latency(frames),
+  Log("createBuffers: %ld channels, %ld frames (%.2f ms) at %d Hz, %s; latencies in %d, out %d frames", count, frames,
+      frames * 1000.0 / rate_, rate_, time_info_ ? "time info" : "plain bufferSwitch", engine_.input_latency(frames),
       engine_.output_latency(frames));
   return ASE_OK;
 }
@@ -263,7 +281,7 @@ ASIOError Driver::controlPanel() {
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Buffer size, with the delay from input to output (estimated):");
   for (const long size : kSizes) {
     wchar_t text[80];
-    swprintf_s(text, L"%ld samples\t%.1f ms", size, (engine_.input_latency(size) + engine_.output_latency(size)) * 1000.0 / kRate);
+    swprintf_s(text, L"%ld samples\t%.1f ms", size, (engine_.input_latency(size) + engine_.output_latency(size)) * 1000.0 / rate_);
     AppendMenuW(menu, MF_STRING | (size == current ? MF_CHECKED : 0), static_cast<UINT_PTR>(size), text);
   }
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -273,7 +291,7 @@ ASIOError Driver::controlPanel() {
     swprintf_s(text, L"Dropouts since start: %llu (the music program was too late), %llu (USB)", s.input_waits, s.late_periods - s.input_waits + s.capture_gaps);
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text);
   }
-  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Always 48 kHz, 24-bit");
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, rate_ == kRate ? L"48 kHz, 24-bit" : L"44.1 kHz, 24-bit");
   // Menus need an owner on this thread; the host's window may not be, or be missing.
   const HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", kRegistryName, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
   POINT at{};
@@ -328,7 +346,7 @@ void Driver::Process(const uint8_t* input, const uint8_t*, uint8_t* output, int 
     time.timeInfo.speed = 1.0;
     Split(system_ns, &time.timeInfo.systemTime);
     Split(position, &time.timeInfo.samplePosition);
-    time.timeInfo.sampleRate = kRate;
+    time.timeInfo.sampleRate = rate_;
     time.timeInfo.flags = kSystemTimeValid | kSamplePositionValid | kSampleRateValid;
     callbacks_->bufferSwitchTimeInfo(&time, half, ASIOTrue);
   } else {

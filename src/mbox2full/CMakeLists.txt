@@ -32,6 +32,8 @@ endforeach()
 add_executable(asiotest ${REPO}/src/asio/asiotest.cpp)
 target_link_libraries(asiotest PRIVATE ole32)
 
+add_executable(resampletest ${USB}/resampletest.cpp)
+
 add_executable(sharetest ${USB}/sharetest.cpp ${USB}/share.cpp asio/link.cpp ${REPO}/src/asio/log.cpp)
 target_compile_definitions(sharetest PRIVATE MBOX2_SHARED_NAME=L"test")
 target_link_libraries(sharetest PRIVATE avrt winmm shell32 advapi32 ole32)

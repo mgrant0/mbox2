@@ -3,12 +3,12 @@ Tells who is behind when sound drops out. "spare" is how much of the ASIO output
 import mmap, struct, sys, time
 
 seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 30
-m = mmap.mmap(-1, 72, "Local\\Mbox2Usb-asio-memory-1", access=mmap.ACCESS_READ)
+m = mmap.mmap(-1, 80, "Local\\Mbox2Usb-asio-memory-2", access=mmap.ACCESS_READ)
 def read():
-    v = struct.unpack_from("<IIiiqQQQI4xqq", m, 0)
-    return dict(zip("alive session in_lat out_lat position dry late gaps running begin end".split(), v))
+    v = struct.unpack_from("<IIiIii qQQQiIqq".replace(" ", ""), m, 0)
+    return dict(zip("alive switching rate session in_lat out_lat position dry late gaps wanted running begin end".split(), v))
 first = last = read()
-print("since the Mbox 2 connected: music program too late %(dry)d, USB output late %(late)d, USB input lost %(gaps)d; ASIO running %(running)d" % first)
+print("since the Mbox 2 connected: music program too late %(dry)d, USB output late %(late)d, USB input lost %(gaps)d; ASIO running %(running)d; %(rate)d Hz" % first)
 start = time.perf_counter(); moved = start; spares = []; worst = 0
 while (now := time.perf_counter()) - start < seconds:
     s = read()

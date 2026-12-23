@@ -13,6 +13,7 @@ namespace {
 
 constexpr DWORD kWait = 100;
 constexpr ULONGLONG kLostAfter = 1000;  // ms without a turn
+constexpr ULONGLONG kSwitchTime = 6000;  // ms to wait for another rate
 
 int64_t QpcNanoseconds() {
   LARGE_INTEGER count, f;
@@ -36,8 +37,10 @@ bool Link::Map(std::string* error) {
   if (!shared_) {
     memory_ = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kSharedMemory);
     tick_ = OpenEventW(SYNCHRONIZE, FALSE, kSharedTick);
-    if (memory_ && tick_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
+    request_ = OpenEventW(EVENT_MODIFY_STATE, FALSE, kSharedRequest);
+    if (memory_ && tick_ && request_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
   }
+  for (const ULONGLONG start = GetTickCount64(); shared_ && shared_->switching && GetTickCount64() - start < kSwitchTime;) Sleep(10);
   if (shared_ && shared_->alive) return true;
   Unmap();
   *error = "The Mbox 2 isn't connected. Plug it in, wait until Windows shows it as a sound device, and try again.";
@@ -46,7 +49,7 @@ bool Link::Map(std::string* error) {
 
 void Link::Unmap() {
   if (shared_) UnmapViewOfFile(shared_);
-  for (HANDLE* handle : {&memory_, &tick_}) {
+  for (HANDLE* handle : {&memory_, &tick_, &request_}) {
     if (*handle) CloseHandle(*handle);
     *handle = nullptr;
   }
@@ -55,7 +58,7 @@ void Link::Unmap() {
 
 bool Link::Find(std::string* error) { return Map(error); }
 
-bool Link::Open(int frames, Engine::Client* client, std::string* error) {
+bool Link::Open(int frames, int hz, Engine::Client* client, std::string* error) {
   Close();
   if (!Map(error)) return false;
   claim_ = CreateMutexW(nullptr, FALSE, kSharedClient);
@@ -63,6 +66,14 @@ bool Link::Open(int frames, Engine::Client* client, std::string* error) {
     if (claim_) CloseHandle(claim_);
     claim_ = nullptr;
     *error = "Another program is using the Mbox 2's ASIO driver. Close it there first.";
+    return false;
+  }
+  shared_->wanted = hz;
+  SetEvent(request_);
+  for (const ULONGLONG start = GetTickCount64(); shared_->rate != hz || !shared_->alive; Sleep(5)) {
+    if (GetTickCount64() - start < kSwitchTime) continue;
+    Close();
+    *error = "The Mbox 2 didn't change its sample rate. Unplug it, plug it in again and try once more.";
     return false;
   }
   frames_ = frames;
@@ -136,7 +147,10 @@ void Link::Close() {
   }
   if (lock_ready_) DeleteCriticalSection(&lock_);
   lock_ready_ = false;
-  if (claim_) CloseHandle(claim_);
+  if (claim_) {
+    if (shared_) shared_->wanted = 0;
+    CloseHandle(claim_);
+  }
   claim_ = nullptr;
   Unmap();
 }

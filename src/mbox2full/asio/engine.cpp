@@ -17,7 +17,6 @@ constexpr uint8_t kOutEndpoint = 0x03, kInEndpoint = 0x85, kSpdifEndpoint = 0x86
 constexpr int kSpdifDelay = 96;  // frames of silence the S/PDIF FIFO starts with
 constexpr uint16_t kMaxPacket = 296;
 constexpr int kMaxPacketFrames = 49;
-constexpr int kNominal = kRate / 1000;
 constexpr int kDefaultSafetyMs = 3;
 constexpr int kInputSpare = 10;     // input packets queued beyond the output's, so a stall costs no input
 constexpr int kWarmupPackets = 20;  // the first packets may be empty while the device starts
@@ -46,8 +45,6 @@ int Setting(const wchar_t* name, int fallback, int low, int high) {
   return static_cast<int>(std::clamp<DWORD>(value, static_cast<DWORD>(low), static_cast<DWORD>(high)));
 }
 
-int QueueMs(int frames) { return (frames + kNominal - 1) / kNominal + Setting(L"SafetyMs", kDefaultSafetyMs, 1, 20); }
-
 void SwapBytes(uint8_t* data, size_t bytes) {
   for (size_t i = 0; i + 3 <= bytes; i += 3) std::swap(data[i], data[i + 2]);
 }
@@ -64,9 +61,10 @@ bool SaveClock(Clock clock) {
 // Converter and USB delays the engine can't see. Their sum, 177 frames, was measured with a cable from Mon Out L to
 // line input 1 (asiotest --signal chirp): the same to the frame for every sweep, at every buffer size tried. How
 // it divides between input and output is a guess, but aligning recordings only depends on the sum.
+int Engine::QueueMs(int frames) const { return (frames + nominal_ - 1) / nominal_ + Setting(L"SafetyMs", kDefaultSafetyMs, 1, 20); }
 int Engine::input_latency(int frames) const { return frames + Setting(L"ExtraInputFrames", 64, 0, 4800); }
 int Engine::output_latency(int frames) const {
-  return QueueMs(frames) * kNominal + Setting(L"ExtraOutputFrames", 113, 0, 4800);
+  return QueueMs(frames) * hz_ / 1000 + Setting(L"ExtraOutputFrames", 113, 0, 4800);
 }
 
 bool Engine::Find(std::string* error) {
@@ -82,8 +80,10 @@ bool Engine::Find(std::string* error) {
   return true;
 }
 
-bool Engine::Open(int frames, bool want_spdif, MidiSide* midi, Client* client, std::string* error) {
+bool Engine::Open(int frames, bool want_spdif, MidiSide* midi, Client* client, std::string* error, int hz) {
   Close();
+  hz_ = hz;
+  nominal_ = hz / 1000;
   if (!Find(error)) return false;
   auto fail = [&] {
     Log("open: %s", error->c_str());
@@ -91,7 +91,7 @@ bool Engine::Open(int frames, bool want_spdif, MidiSide* midi, Client* client, s
     return false;
   };
   if (!device_.Open(error)) return fail();
-  if (!probe::StartMbox2(&device_, [](const std::string& line) { Log("%s", line.c_str()); }, error)) return fail();
+  if (!probe::StartMbox2(&device_, [](const std::string& line) { Log("%s", line.c_str()); }, error, hz)) return fail();
   const bool follow = SavedClock() == Clock::kSpdif;
   spdif_ = follow && want_spdif;
   Log("clock: %s", follow ? "S/PDIF input" : "internal");
@@ -167,9 +167,9 @@ Engine::Stats Engine::stats() const {
   s.capture_gaps = gaps_;
   s.late_periods = late_;
   s.max_process_us = max_process_us_;
-  s.input_safety = queue_ms_ * kNominal - frames_;
+  s.input_safety = queue_ms_ * hz_ / 1000 - frames_;
   s.input_age_frames = frames_;
-  s.output_queue_frames = queue_ms_ * kNominal;
+  s.output_queue_frames = queue_ms_ * hz_ / 1000;
   return s;
 }
 
@@ -235,7 +235,7 @@ bool Engine::Prime() {
     free_outputs_.push_back(transfers_.back().get());
   }
   for (int i = 0; i < queue_ms_; ++i) {
-    if (!SubmitOutput(nullptr, kNominal)) return false;
+    if (!SubmitOutput(nullptr, nominal_)) return false;
   }
   for (int i = 0; i < queue_ms_ + kInputSpare; ++i) {
     for (uint8_t endpoint : {kInEndpoint, kSpdifEndpoint}) {
@@ -309,7 +309,7 @@ bool Engine::OnSpdif(probe::IsoTransfer* transfer) {
   if (!frames) {
     if (packets_ > kWarmupPackets) ++gaps_;
     std::fill(std::begin(data), std::end(data), uint8_t{0});
-    frames = kNominal;
+    frames = nominal_;
   }
   spdif_fifo_.insert(spdif_fifo_.end(), data, data + frames * kFrameBytes);
   return true;
@@ -331,7 +331,7 @@ bool Engine::OnInput(probe::IsoTransfer* transfer) {
   if (!frames) {  // lost: silence of the usual length keeps the timing
     if (count > kWarmupPackets) ++gaps_;
     std::fill(std::begin(data), std::end(data), uint8_t{0});
-    frames = kNominal;
+    frames = nominal_;
   }
   return Advance(data, frames);
 }
@@ -371,7 +371,7 @@ bool Engine::Align() {
   }
   leave_out_ = std::max(off, 0);
   for (int i = off; i < 0; ++i) {
-    if (!SubmitOutput(nullptr, kNominal)) return false;
+    if (!SubmitOutput(nullptr, nominal_)) return false;
     ++added_;
   }
   return true;

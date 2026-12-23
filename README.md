@@ -11,7 +11,7 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | Recording, inputs 1 and 2 | Works, 24-bit, 48 kHz |
 | MIDI in and out | Works |
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
-| Low delay in music programs (ASIO, 48 kHz, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
+| Low delay in music programs (ASIO, 44.1 and 48 kHz, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
 | S/PDIF input, other sample rates | Not yet |
 
 **[How to install it](docs/mbox2-full/INSTALL.md)**. There is no ready-made download yet, so you have to build it first, with Visual

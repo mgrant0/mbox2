@@ -51,7 +51,7 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
   host.load_ms = load_ms;
   host.stall_at = stall ? 24000 : -1;
   std::string error;
-  if (!share.Start(128, 353) || !link.Open(frames, &host, &error)) {
+  if (!share.Start(128, 353, 48000) || !link.Open(frames, 48000, &host, &error)) {
     printf("FAIL  %s: %s\n", name, error.c_str());
     return false;
   }

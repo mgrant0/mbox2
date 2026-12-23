@@ -37,9 +37,14 @@
   - Untested: S/PDIF in from a real source.
 - 44.1 kHz works on this unit (2026-12-23, `mbox2probe both --in 4 --alts 43 --start-rate 44100 --rates 03:44100,85:44100`, own clock):
   44.098 frames/ms in, feedback 44.097, no errors, noise as at 48 kHz; asking at startup or after selecting both do it, and it goes back
-  to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). The programs are still 48 kHz only.
-  Plan: the music program's ASIO rate decides the Mbox 2's; Windows' virtual device stays at 48 kHz and is converted (160:147, same
-  clock) meanwhile. Rate changes are sent by engine Open() so far, never while streaming.
+  to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). In the driver since 2026-12-23:
+  - The ASIO host's rate decides (`Shared::wanted`); `Bridge::ChangeRate` closes and reopens the engine, about 0.2 s. 2 s after the music
+    program lets go, or if it crashed, it goes back to 48000. Windows' device always stays at 48 kHz: `resample.h` converts both ways
+    (`resampletest`: errors 104 dB or more below the tone); during a change it gets silence, and MIDI sent then is lost.
+  - Real Mbox 2: 7 s each at 256 and 64 with Windows playing and recording, no dropouts; all 8 reface notes at the right pitch; 1000 MIDI
+    notes each way at 44.1; 12 changes in 10 s; a killed host. Windows' streams reported no break in any of it.
+  - Round trip at 44.1: 13.4 ms at 64, 22.1 at 256, calculated from the 48 kHz measurement. Windows' sound at 44.1 not judged by ear, and
+    44.1 not tried in Live.
 - MIDI (IF6), built and tested on the sockets 2026-12-22, not yet tried in Ableton:
   - Format as in Linux ("Midiman"): groups of 3 data bytes + count; in 81 (interrupt), out 02 (bulk), one port each
     way. The device accepts output on 02. Bulk IN 82 refuses reads; Linux ignores it too.
@@ -143,7 +148,7 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   in its default receive mode, fixed after that release. ALWAYS attach with `--receive-mode low-latency`, which its author
   confirms avoids it. Winget's other version, 0.9.7.8, has a memory corruption bug: don't use it.
 - ASIO driver "Mbox 2" (rewritten 2026-12-22; overrides the ASIO notes above): mbox2usb has the Mbox 2, and the driver swaps audio with it through
-  shared memory (`asio/shared.h`, `asio/link.*`, `src/mbox2usb/share.*`). 2 in / 2 out, 48 kHz, buffers 64-2048 in steps of 64, one ASIO
+  shared memory (`asio/shared.h`, `asio/link.*`, `src/mbox2usb/share.*`). 2 in / 2 out, 48 and 44.1 kHz, buffers 64-2048 in steps of 64, one ASIO
   program at a time, 64-bit only. Its output is mixed with Windows'. No S/PDIF input or clock choice yet.
   - Reported round trip: 12.7 ms at 64, 15.4 at 128, 20.7 at 256 (about 3 ms more than the old direct driver). Calculated from
     the old cable measurement, NOT measured with a cable since. HKCU\Software\Mbox2Usb AheadFrames changes the reserve.

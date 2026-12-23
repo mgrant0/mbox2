@@ -1,8 +1,8 @@
 // Duplex audio for a full-size Mbox 2 on Avid's firmware: analog inputs (interface 4) and main outputs (interface 2),
-// 48 kHz, 24-bit big-endian, over VBoxUSB (src/mbox2probe/usb.h says why not WinUSB).
+// 48 or 44.1 kHz, 24-bit big-endian, over VBoxUSB (src/mbox2probe/usb.h says why not WinUSB).
 //
 // The device's converters share one clock, which runs free of the PC's. Its input packets (one per 1 ms USB frame,
-// 47 to 49 sample frames) carry that clock, so everything follows them: every input packet of n frames sends one output
+// 47 to 49 sample frames, or 44 to 45) carry that clock, so everything follows them: every input packet of n frames sends one output
 // packet of n frames. Input waiting for a full ASIO buffer plus output waiting to be sent is then always exactly one
 // buffer, so neither side can run dry or drift.
 //
@@ -38,7 +38,8 @@
 
 namespace mbox2::asio {
 
-inline constexpr int kRate = 48000;
+inline constexpr int kRate = 48000;  // unless asked for the other one
+inline constexpr int kOtherRate = 44100;
 inline constexpr int kChannels = 2;  // per interface
 inline constexpr int kInputs = 4;    // analog 1 and 2, S/PDIF left and right
 inline constexpr int kSampleBytes = 3;  // 24-bit little-endian towards the DAW, big-endian on the wire
@@ -98,7 +99,7 @@ class Engine {
   bool Find(std::string* error);
   // Starts the device and streams silence until Start(). Up to 5 s right after the device was plugged in.
   // The S/PDIF input is only opened if wanted and the clock is kSpdif.
-  bool Open(int frames, bool want_spdif, MidiSide* midi, Client* client, std::string* error);
+  bool Open(int frames, bool want_spdif, MidiSide* midi, Client* client, std::string* error, int hz = kRate);
   void Start();
   // On return, Process() is not running and won't be called again until Start().
   void Stop();
@@ -106,12 +107,14 @@ class Engine {
 
   bool is_open() const { return thread_.joinable(); }
   bool lost() const { return lost_; }
+  int rate() const { return hz_; }
   int input_latency(int frames) const;
   int output_latency(int frames) const;
   Stats stats() const;
 
  private:
   void Run();
+  int QueueMs(int frames) const;
   bool Prime();
   bool SubmitOutput(const uint8_t* data, int frames);
   bool OnInput(probe::IsoTransfer* transfer);
@@ -128,6 +131,7 @@ class Engine {
   probe::Device device_;
   Client* client_ = nullptr;
   int frames_ = 0;
+  int hz_ = kRate, nominal_ = kRate / 1000;  // the latter: whole frames per packet
   int queue_ms_ = 0;  // output packets kept in flight
   bool spdif_ = false;  // interface 5 is streaming
 
