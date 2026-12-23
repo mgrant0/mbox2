@@ -70,7 +70,8 @@ the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mb
 > and still uses some of its code. **Don't use its firmware or installers on a full-size Mbox 2.**
 
 **Credits:** the ASIO driver shell, log and test host in `src/asio`, and the ASIO driver in `src/mbox2full/asio`, come from or are
-adapted from ItsMeATaco's [mbox2-mini-open-firmware](https://github.com/ItsMeATaco/mbox2-mini-open-firmware).
+adapted from ItsMeATaco's [mbox2-mini-open-firmware](https://github.com/ItsMeATaco/mbox2-mini-open-firmware).  This driver was written
+with the help of Claude Code.  Credit where credit is due, I could not have done this all by myself!
 
 License: [GPL-3.0](LICENSE), like the original. Not affiliated with Avid or Digidesign; Mbox is a trademark of Avid Technology.
 The ASIO interface headers come from Steinberg's ASIO SDK under its GPLv3 option; ASIO is a trademark of Steinberg Media
