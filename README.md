@@ -16,18 +16,37 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | S/PDIF output | Works, same sound as the main outputs |
 | S/PDIF input, in ASIO programs | Built, but not tested with a real device yet |
 
-**[How to install it](docs/mbox2-full/INSTALL.md)**. There is no ready-made release yet, so you have to build it first, with Visual
-Studio 2022 or later (C++ workload) and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later:
+## How to install it
+**Read [the guide](docs/mbox2-full/INSTALL.md) first**: what you need, the risks, and how to uninstall.
+
+### With the ready-made installer
+There is no official release yet, only test builds that GitHub makes after every change:
+1. Sign in to GitHub; it doesn't give these files to visitors.
+2. Open the [list of builds](https://github.com/mgrant0/mbox2/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess) and click the
+   newest one.
+3. Under **Artifacts**, download the installer: `x64` in its name is for Intel and AMD, `arm64` for ARM PCs. Ignore `armtest`.
+4. Run it.
+
+The installer isn't signed yet, so your browser or Windows may warn about it or block it. If you'd rather not trust it, build it
+yourself.
+
+### Building it yourself
+You need Git, Visual Studio 2022 or later with the C++ workload, and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later. In
+Visual Studio's **Developer PowerShell**:
 
 ```powershell
+git clone https://github.com/mgrant0/mbox2.git
+cd mbox2
 cmake -S src/mbox2full -B build-full -A x64
 cmake --build build-full --config Release
 powershell -ExecutionPolicy Bypass -File src/mbox2usb/package.ps1 -Version test
+.\build-full\package\Mbox2-Setup-test-x64.exe
 ```
 
-The installer is then in `build-full\package`.
+The last line starts the installer you built. For ARM, `.github/workflows/build.yml` shows the extra steps.
 
-**How it works:** a small program talks to the Mbox 2 through VirtualBox's signed USB driver
+## How it works
+A small program talks to the Mbox 2 through VirtualBox's signed USB driver
 ([usbipd-win](https://github.com/dorssel/usbipd-win)) and shows Windows a standard USB audio and MIDI device through a signed virtual
 USB port ([usbip-win2](https://github.com/vadimgrn/usbip-win2)). Windows' own drivers do the rest. The code is in `src/mbox2usb`, on
 the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md).

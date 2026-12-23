@@ -19,8 +19,8 @@ meanwhile. One program at a time can use the ASIO driver.
 - Pro Tools and Avid's own driver can't use the Mbox 2 while this is installed.
 
 ## Install
-There is no public download yet; [build the installer](../../README.md) first. `x64` in its name is for Intel and AMD, `arm64` for
-ARM PCs. **Nobody has tried the ARM one with a Mbox 2 yet.**
+[Download the installer or build it yourself](../../README.md#how-to-install-it). `x64` in its name is for Intel and AMD, `arm64` for ARM
+PCs. **Nobody has tried the ARM one with a Mbox 2 yet.**
 1. Plug the Mbox 2 into the USB socket you want to keep using, and close your music programs.
 2. Run `Mbox2-Setup-....exe` and click Yes when Windows asks for administrator rights. It isn't signed, so Windows or your browser may
    warn about it.
