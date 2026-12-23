@@ -38,7 +38,7 @@
 #include "asio/driver.h"
 #include "asio/names.h"
 
-using mbox2::asio::Engine;
+using mbox2::asio::StreamStats;
 using mbox2::asio::kClsid;
 
 namespace {
@@ -84,7 +84,7 @@ double Sample(int64_t t) {
     }
     case Signal::kChirp: {
       const int64_t k = t % g_chirp_every;
-      return t >= g_rate && k < static_cast<int64_t>(g_chirp.size()) ? g_chirp[k] : 0.0;
+      return t >= g_rate && k < static_cast<int64_t>(g_chirp.size()) ? g_chirp[static_cast<size_t>(k)] : 0.0;
     }
     default:
       return 0;
@@ -276,7 +276,7 @@ std::vector<int> FindChirps(const std::vector<int16_t>& recording, int64_t total
     for (int lag = 0; lag < max_lag; ++lag) {
       double dot = 0, energy = 0;
       for (int i = 0; i < n; ++i) {
-        const double x = recording[2 * (start + lag + i)];
+        const double x = recording[static_cast<size_t>(2 * (start + lag + i))];
         dot += x * g_chirp[i];
         energy += x * x;
       }
@@ -354,7 +354,7 @@ int Run(double seconds, long frames, const std::wstring& record_path) {
       printf("%.1f s: latencies changed: in %ld, out %ld\n", elapsed, in_lat, out_lat);
     }
     if (elapsed >= next_report) {
-      Engine::Stats s;
+      StreamStats s;
       g_driver->future(mbox2::asio::kFutureGetStats, &s);
       printf("%4.0f s: %lld callbacks, %lld late; driver: %llu underruns, %llu late, %llu gaps, %llu dropped, %llu realigned\n",
              elapsed, g_callbacks, g_late, s.input_underruns, s.late_periods, s.capture_gaps, s.input_dropped, s.input_realigns);
@@ -364,7 +364,7 @@ int Run(double seconds, long frames, const std::wstring& record_path) {
   }
   g_driver->stop();
   const double elapsed = static_cast<double>(Now() - begin) / g_qpc_frequency.QuadPart;
-  Engine::Stats s;
+  StreamStats s;
   g_driver->future(mbox2::asio::kFutureGetStats, &s);
   g_driver->getLatencies(&in_lat, &out_lat);
   g_driver->disposeBuffers();

@@ -48,6 +48,7 @@ struct Shared {
   uint8_t output[kSharedRing * kSharedFrameBytes];
 };
 static_assert(std::atomic<int64_t>::is_always_lock_free && std::atomic<uint32_t>::is_always_lock_free);
+static_assert(offsetof(Shared, spdif) == 88 && sizeof(Shared) == 88 + 3 * kSharedRing * kSharedFrameBytes);  // the driver may be 32-bit
 
 // Calls copy(ring bytes, offset in the block, bytes) for the one or two pieces of a block in a ring.
 template <typename Copy>

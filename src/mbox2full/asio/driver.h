@@ -13,14 +13,14 @@
 
 namespace mbox2::asio {
 
-// A private future() selector: fills an Engine::Stats (for asiotest). The value spells "MB2S".
+// A private future() selector: fills an StreamStats (for asiotest). The value spells "MB2S".
 inline constexpr long kFutureGetStats = 0x4D423253;
 
 // Live COM objects, for DllCanUnloadNow (dll.cpp).
 void ModuleAddRef();
 void ModuleRelease();
 
-class Driver final : public IASIO, private Engine::Client {
+class Driver final : public IASIO, private StreamClient {
  public:
   static HRESULT Create(REFIID riid, void** object);
 

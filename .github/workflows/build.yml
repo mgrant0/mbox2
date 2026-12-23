@@ -17,10 +17,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build
         run: |
-          foreach ($build in @('build-full', 'x64'), @('build-arm64', 'ARM64')) {
+          foreach ($build in @('build-full', 'x64'), @('build-x86', 'Win32'), @('build-arm64', 'ARM64')) {
             cmake -S src/mbox2full -B $build[0] -A $build[1]
             if ($LASTEXITCODE) { exit 1 }
-            cmake --build $build[0] --config Release --parallel | Tee-Object build.log
+            # For 32-bit programs only the ASIO driver, and what tests it.
+            $targets = if ($build[1] -eq 'Win32') { '--target', 'mbox2fullasio', 'asiotest' }
+            cmake --build $build[0] --config Release --parallel @targets | Tee-Object build.log
             if ($LASTEXITCODE) {  # shown on the run's page, also to those not signed in
               Select-String build.log -Pattern ' error ' | Select-Object -First 8 | ForEach-Object { "::error::$($_.Line.Trim())" }
               exit 1
@@ -40,6 +42,7 @@ jobs:
           Copy-Item build-full/package/files-arm64/*.dll build-full/armtest
           Copy-Item build-full/Release/asiotest.exe build-full/armtest/asiotest_x64.exe
           Copy-Item build-arm64/Release/asiotest.exe build-full/armtest/asiotest_arm64.exe
+          Copy-Item build-x86/Release/asiotest.exe build-full/armtest/asiotest_x86.exe
           Copy-Item build-arm64/Release/resampletest.exe build-full/armtest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
@@ -56,7 +59,7 @@ jobs:
           name: armtest
           path: build-full/armtest
           retention-days: 1
-  # Without a Mbox 2: that Intel and ARM music programs can both load the ASIO driver on an ARM PC.
+  # Without a Mbox 2: that ARM and both kinds of Intel music programs can load the ASIO driver on an ARM PC.
   arm:
     needs: build
     runs-on: windows-11-arm
@@ -64,10 +67,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: armtest
-      - name: Load the ASIO driver from both kinds of program
+      - name: Load the ASIO driver from every kind of program
         run: |
-          foreach ($arch in 'arm64', 'x64') {
-            $text = & "./asiotest_$arch.exe" --dll "$PWD\mbox2fullasio.dll" info 2>&1 | Out-String
+          foreach ($arch in 'arm64', 'x64', 'x86') {
+            $dll = if ($arch -eq 'x86') { 'mbox2fullasio_x86.dll' } else { 'mbox2fullasio.dll' }
+            $text = & "./asiotest_$arch.exe" --dll "$PWD\$dll" info 2>&1 | Out-String
             "--- $arch"; $text
             if ($text -match "can't load|no class factory|CreateInstance failed" -or $text -notmatch 'Mbox 2') { exit 1 }
           }

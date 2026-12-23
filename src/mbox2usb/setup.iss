@@ -5,7 +5,7 @@
 ;      run the installer again.
 ;   3. Installs the program and has Task Scheduler start it at every sign-in, without administrator rights. A second task runs for
 ;      a moment, with system rights, when Windows starts: Windows loads the USB driver too early then, and this starts it again.
-;   4. Registers the ASIO driver "Mbox 2".
+;   4. Registers the ASIO driver "Mbox 2", for 64-bit and 32-bit programs.
 ; Nothing is written to the Mbox 2. Uninstalling undoes all of it, and offers to remove a helper only if this installed it and
 ; nothing else is seen using it.
 #if !Defined(Version) || !Defined(FileVersion) || !Defined(Arch) || !Defined(Stage)
@@ -58,6 +58,12 @@ Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C8
 Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
 Root: HKLM; Subkey: "SOFTWARE\ASIO\Mbox 2"; ValueType: string; ValueName: "CLSID"; ValueData: "{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "SOFTWARE\ASIO\Mbox 2"; ValueType: string; ValueName: "Description"; ValueData: "Mbox 2"
+; For 32-bit music programs.
+Root: HKLM32; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}"; ValueType: string; ValueData: "Mbox 2"; Flags: uninsdeletekey
+Root: HKLM32; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}\InprocServer32"; ValueType: string; ValueData: "{app}\mbox2fullasio_x86.dll"
+Root: HKLM32; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+Root: HKLM32; Subkey: "SOFTWARE\ASIO\Mbox 2"; ValueType: string; ValueName: "CLSID"; ValueData: "{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}"; Flags: uninsdeletekey
+Root: HKLM32; Subkey: "SOFTWARE\ASIO\Mbox 2"; ValueType: string; ValueName: "Description"; ValueData: "Mbox 2"
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.old"
@@ -175,7 +181,9 @@ end;
 { Before anything is copied, so a problem here leaves no half installation. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Exe, Dll: String;
+  Exe, Dll, Old: String;
+  Kinds: TArrayOfString;
+  I: Integer;
 begin
   WizardForm.PreparingLabel.Caption := 'Setting up the helper programs and the USB driver...';
   WizardForm.PreparingLabel.Visible := True;
@@ -190,8 +198,12 @@ begin
   end;
   Result := TakeOverMbox(Exe);
   if Result <> '' then exit;
-  Dll := ExpandConstant('{app}\mbox2fullasio');
-  if FileExists(Dll + '.dll') then RenameFile(Dll + '.dll', Dll + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old');
+  Old := GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
+  Kinds := ['', '_x86', '_x64', '_arm64'];
+  for I := 0 to GetArrayLength(Kinds) - 1 do begin
+    Dll := ExpandConstant('{app}\mbox2fullasio') + Kinds[I];
+    if FileExists(Dll + '.dll') then RenameFile(Dll + '.dll', Dll + Old);
+  end;
 end;
 
 function CreateTask(const Name, Text, Trigger, Principal, Arguments, Settings: String): Boolean;

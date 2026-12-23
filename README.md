@@ -11,14 +11,13 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | Recording, inputs 1 and 2 | Works, the same |
 | MIDI in and out | Works |
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
-| Low delay in music programs (ASIO, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
+| Low delay in music programs (ASIO) | Works; tried in Ableton Live 12 (64-bit) for a short time. The 32-bit driver passed the tests here, but hasn't been tried in a music program |
 | S/PDIF output | Works, same sound as the main outputs |
 | S/PDIF input, in Windows and in ASIO programs | Built, but not tested with a real device yet |
 
 ## Not supported yet
 - [ ] Switching the Mbox 2 to 44.1 kHz from Windows' sound settings. For now, Windows always uses it at 48 kHz and converts 44.1 kHz
   audio; only ASIO programs can switch it to 44.1 kHz.
-- [ ] ASIO in 32-bit programs
 - [ ] More than one ASIO program at a time
 
 Built, but still to be tried with the real equipment:
@@ -50,11 +49,13 @@ git clone https://github.com/mgrant0/mbox2.git
 cd mbox2
 cmake -S src/mbox2full -B build-full -A x64
 cmake --build build-full --config Release
+cmake -S src/mbox2full -B build-x86 -A Win32
+cmake --build build-x86 --config Release --target mbox2fullasio
 powershell -ExecutionPolicy Bypass -File src/mbox2usb/package.ps1 -Version test
 .\build-full\package\Mbox2-Setup-test-x64.exe
 ```
 
-The last line starts the installer you built. For ARM, `.github/workflows/build.yml` shows the extra steps.
+The `build-x86` lines make the ASIO driver for 32-bit programs. The last line starts the installer you built. For ARM, `.github/workflows/build.yml` shows the extra steps.
 
 ## How it works
 A small program talks to the Mbox 2 through VirtualBox's signed USB driver

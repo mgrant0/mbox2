@@ -168,7 +168,10 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   confirms avoids it. Winget's other version, 0.9.7.8, has a memory corruption bug: don't use it.
 - ASIO driver "Mbox 2" (rewritten 2026-12-22; overrides the ASIO notes above): mbox2usb has the Mbox 2, and the driver swaps audio with it through
   shared memory (`asio/shared.h`, `asio/link.*`, `src/mbox2usb/share.*`). 2 in / 2 out, 48 and 44.1 kHz, buffers 64-2048 in steps of 64, one ASIO
-  program at a time, 64-bit only. Its output is mixed with Windows'.
+  program at a time. Its output is mixed with Windows'.
+  - 32-bit programs, 2026-12-23: the same driver built as Win32 (`build-x86`, installed as mbox2fullasio_x86.dll, registered in the 32-bit
+    registry). The program stays 64-bit; `shared.h` asserts the common layout. Checked: `sharetest` as 32-bit, and 32-bit `asiotest` on the
+    real Mbox 2 at 44.1/256, 48/64 and 44.1/64 without a dropout. Untried in a real 32-bit music program.
   - S/PDIF in is inputs 3 and 4 since 2026-12-23, off by default: Hardware Setup, or ASIO clock source 1. The Mbox 2 then follows that
     device's clock; the menu shows the rate it really runs at. UNTESTED WITH A REAL SOURCE: the owner has none. Checked: `sharetest`
     (inputs 3 and 4 belong to the same frames as 1 and 2), and switching on and off on the Mbox 2 with a loop cable, Windows playing. The

@@ -142,7 +142,7 @@ ASIOError Driver::stop() {
   if (!started_) return ASE_OK;
   engine_.Stop();
   started_ = false;
-  const Engine::Stats s = engine_.stats();
+  const StreamStats s = engine_.stats();
   Log("stop after %llu callbacks: output ran dry %llu, input packets lost %llu, max process %.0f us", s.callbacks,
       s.late_periods, s.capture_gaps, s.max_process_us);
   return ASE_OK;
@@ -314,7 +314,7 @@ ASIOError Driver::controlPanel() {
   AppendMenuW(menu, MF_STRING | (spdif ? MF_CHECKED : 0), kSpdifItem, L"S/PDIF input (inputs 3 and 4). The Mbox 2 then follows that device's clock");
   if (callbacks_) {
     wchar_t text[160];
-    const Engine::Stats s = engine_.stats();
+    const StreamStats s = engine_.stats();
     if (spdif && s.measured_rate) {
       const bool right = std::abs(s.measured_rate - rate_) < rate_ / 100;
       swprintf_s(text, L"S/PDIF: running at %.1f kHz%s", s.measured_rate / 1000.0, right ? L"" : L". Set the same sample rate here and on the S/PDIF device");
@@ -348,7 +348,7 @@ ASIOError Driver::future(long selector, void* opt) {
       return ASE_SUCCESS;
     case kFutureGetStats:
       if (!opt) return ASE_InvalidParameter;
-      *static_cast<Engine::Stats*>(opt) = engine_.stats();
+      *static_cast<StreamStats*>(opt) = engine_.stats();
       return ASE_SUCCESS;
     default:
       return ASE_InvalidParameter;

@@ -1,5 +1,7 @@
 # ASIO driver for a full-size Mbox 2 on Avid's own firmware, and its test host, and the virtual USB device:
-#   cmake -S src/mbox2full -B build-full && cmake --build build-full --config Release
+#   cmake -S src/mbox2full -B build-full -A x64 && cmake --build build-full --config Release
+# For 32-bit programs only the ASIO driver:
+#   cmake -S src/mbox2full -B build-x86 -A Win32 && cmake --build build-x86 --config Release --target mbox2fullasio
 # src/asio holds the COM shell, log and test host taken unchanged or nearly so from the Mini's driver; names, driver and
 # engine are in asio/ here.
 cmake_minimum_required(VERSION 3.20)
@@ -18,7 +20,7 @@ add_library(mbox2fullasio SHARED ${REPO}/src/asio/dll.cpp ${REPO}/src/asio/log.c
 target_compile_definitions(mbox2fullasio PRIVATE WIN32_LEAN_AND_MEAN)
 target_link_libraries(mbox2fullasio PRIVATE ole32 avrt winmm shell32 advapi32 user32)
 
-# On ARM, music programs are either ARM or emulated Intel ones, but the registry holds one ASIO driver for both. This one only
+# On ARM, 64-bit music programs are either ARM or emulated Intel ones, but the registry holds one ASIO driver for both. This one only
 # passes them on to mbox2fullasio_arm64.dll or mbox2fullasio_x64.dll next to it (an "ARM64X pure forwarder",
 # built as in https://learn.microsoft.com/windows/arm/arm64x-build).
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")

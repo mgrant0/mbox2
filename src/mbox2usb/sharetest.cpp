@@ -24,7 +24,7 @@ void Put(uint8_t* p, int32_t v) {
 }
 int32_t Get(const uint8_t* p) { return static_cast<int32_t>(static_cast<uint32_t>(p[0]) << 8 | static_cast<uint32_t>(p[1]) << 16 | static_cast<uint32_t>(p[2]) << 24) >> 8; }
 
-struct Host final : Engine::Client {
+struct Host final : StreamClient {
   double load_ms = 0;
   int64_t stall_at = -1, expected = 0, jumps = 0, wrong_spdif = 0;
   std::atomic<bool> lost{false};

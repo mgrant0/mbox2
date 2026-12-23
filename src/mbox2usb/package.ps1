@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Makes build-full\package\Mbox2-Setup-VERSION-ARCH.exe, with a SHA-256 next to it. Needs Inno Setup 6.7 or later. Build first:
-    build-full for Intel/AMD; for ARM also build-arm64 (cmake -A ARM64).
+    build-full (cmake -A x64) and build-x86 (cmake -A Win32, only the target mbox2fullasio); for ARM also build-arm64 (cmake -A ARM64).
 #>
 param([Parameter(Mandatory)][string]$Version, [ValidateSet('x64', 'arm64')][string]$Arch = 'x64')
 $ErrorActionPreference = 'Stop'
@@ -26,6 +26,7 @@ if ($Arch -eq 'arm64') {
 } else {
     Copy-Item "$x64\mbox2usbw.exe", "$x64\mbox2fullasio.dll" $stage
 }
+Copy-Item (Join-Path $repo 'build-x86\Release\mbox2fullasio.dll') "$stage\mbox2fullasio_x86.dll"
 Copy-Item (Join-Path $repo 'LICENSE') "$stage\LICENSE.txt"
 & $iscc /Qp "/DVersion=$Version" "/DFileVersion=$numbers" "/DArch=$Arch" "/DStage=$stage" (Join-Path $PSScriptRoot 'setup.iss')
 if ($LASTEXITCODE) { throw 'Inno Setup failed.' }

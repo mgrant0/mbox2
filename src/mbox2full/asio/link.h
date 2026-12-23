@@ -9,8 +9,8 @@
 #include <thread>
 #include <vector>
 
-#include "asio/engine.h"
 #include "asio/shared.h"
+#include "asio/stream.h"
 
 namespace mbox2::asio {
 
@@ -25,7 +25,7 @@ class Link {
 
   bool Find(std::string* error);  // whether the program runs and has the Mbox 2
   // Has the program change the Mbox 2's rate and clock if needed, which takes about half a second.
-  bool Open(int frames, int hz, bool spdif, Engine::Client* client, std::string* error);
+  bool Open(int frames, int hz, bool spdif, StreamClient* client, std::string* error);
   void Start();
   void Stop();  // on return, Process() is not running and won't be called again until Start()
   void Close();
@@ -34,7 +34,7 @@ class Link {
   bool lost() const { return lost_; }
   int input_latency(int frames) const;
   int output_latency(int frames) const;
-  Engine::Stats stats() const;
+  StreamStats stats() const;
 
  private:
   bool Map(std::string* error);
@@ -46,7 +46,7 @@ class Link {
 
   Shared* shared_ = nullptr;
   HANDLE memory_ = nullptr, tick_ = nullptr, request_ = nullptr, claim_ = nullptr;
-  Engine::Client* client_ = nullptr;
+  StreamClient* client_ = nullptr;
   int frames_ = 0;
   bool spdif_ = false;
   uint32_t session_ = 0;

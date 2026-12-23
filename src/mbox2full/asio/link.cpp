@@ -58,7 +58,7 @@ void Link::Unmap() {
 
 bool Link::Find(std::string* error) { return Map(error); }
 
-bool Link::Open(int frames, int hz, bool spdif, Engine::Client* client, std::string* error) {
+bool Link::Open(int frames, int hz, bool spdif, StreamClient* client, std::string* error) {
   Close();
   if (!Map(error)) return false;
   claim_ = CreateMutexW(nullptr, FALSE, kSharedClient);
@@ -163,8 +163,8 @@ void Link::Close() {
 int Link::input_latency(int frames) const { return frames + (shared_ ? shared_->input_latency - kSharedBlock : 0); }
 int Link::output_latency(int frames) const { return kSharedBlock + Ahead(frames) + (shared_ ? shared_->output_latency.load() : 0); }
 
-Engine::Stats Link::stats() const {
-  Engine::Stats s;
+StreamStats Link::stats() const {
+  StreamStats s;
   s.callbacks = callbacks_;
   s.input_dropped = skipped_;
   s.max_process_us = max_process_us_;
