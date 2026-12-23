@@ -94,6 +94,10 @@ int Share::Wanted(DWORD ms) {
   return latest;
 }
 
+void Share::Wake() {
+  if (request_) SetEvent(request_);
+}
+
 void Share::Turn(const uint8_t* input, const uint8_t* spdif, uint8_t* output, uint64_t late, uint64_t gaps, int measured) {
   if (!shared_) return;
   const int64_t position = shared_->position;

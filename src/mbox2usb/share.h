@@ -18,6 +18,7 @@ class Share {
   void Switching();  // like Stop(), but Start() follows soon with another mode
   // The mode (shared.h) the driver that connected last needs; 0 without one. The others follow. Waits for a change, at most `ms`.
   int Wanted(DWORD ms);
+  void Wake();  // ends that wait
   // One turn of kSharedBlock frames; `spdif` may be null, `output` already holds Windows' audio. `late` and `gaps` are the Mbox 2's own
   // troubles, `measured` its real rate.
   void Turn(const uint8_t* input, const uint8_t* spdif, uint8_t* output, uint64_t late, uint64_t gaps, int measured);

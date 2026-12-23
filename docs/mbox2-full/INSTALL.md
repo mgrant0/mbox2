@@ -2,7 +2,7 @@
 
 Makes a full-size Digidesign Mbox 2 a standard Windows sound and MIDI device, for any program. Experimental.
 
-**What works:** the main outputs, line/mic/instrument inputs 1 and 2, and both MIDI sockets, at 24-bit, 48 kHz (44.1 too in ASIO programs).
+**What works:** the main outputs, line/mic/instrument inputs 1 and 2, and both MIDI sockets, at 24-bit, 44.1 or 48 kHz.
 **Built, but not tested with a real device:** [S/PDIF input](#recording-from-spdif).
 **Limits:** the Mbox 2 can't do more than 48 kHz.
 
@@ -29,6 +29,11 @@ PCs. **Nobody has tried the ARM one with a Mbox 2 yet.**
 4. In Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**.
 
 It starts when you sign in, and reconnects after unplugging or sleep.
+
+## 44.1 or 48 kHz
+Pick the rate in Windows' sound settings, for **Speakers (Mbox 2)** and **Line (Mbox 2)** separately. Use the same for both if you can:
+the Mbox 2 has one clock, so when they differ, one is converted. ASIO programs and a device on the S/PDIF input decide the rate before
+Windows does; Windows' sound is then converted, and keeps working.
 
 ## Recording from S/PDIF
 - **In a Windows program:** record from **SPDIF Interface (Mbox 2)**. The input switches on when a program starts recording from it, and

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Records the loopback device's count through Linux's own USB audio driver (root; WSL is fine), alone and while playing, and
-checks that no frame is missing or changed.   usage: linuxrec.py path/to/mbox2usb [--high-speed]"""
+checks that no frame is missing or changed.   usage: linuxrec.py path/to/mbox2usb [--high-speed]     RATE=44100 before it: at that rate"""
 import ctypes as C, glob, os, subprocess, sys, threading, time
-PORT = '3241'; USBIP = (sorted(glob.glob('/usr/lib/linux-tools/*/usbip')) or ['usbip'])[-1]; RATE = 48000; RAW = '/tmp/mbox2rec.raw'
+PORT = '3241'; USBIP = (sorted(glob.glob('/usr/lib/linux-tools/*/usbip')) or ['usbip'])[-1]; RATE = int(os.environ.get('RATE', 48000)); RAW = '/tmp/mbox2rec.raw'
 a = C.CDLL('libasound.so.2'); a.snd_strerror.restype = C.c_char_p; fails = 0
 for f in (a.snd_pcm_writei, a.snd_pcm_readi): f.restype = C.c_long; f.argtypes = [C.c_void_p, C.c_char_p, C.c_ulong]
 def check(name, ok, note=''):

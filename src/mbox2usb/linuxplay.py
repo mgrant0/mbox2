@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plays a counting pattern to the loopback device through Linux's own USB audio driver (root; WSL is fine) and checks that
-every frame came out once, in order and at the speed of the device's clock.   usage: linuxplay.py path/to/mbox2usb [--high-speed]"""
+every frame came out once, in order and at the speed of the device's clock.   usage: linuxplay.py path/to/mbox2usb [--high-speed]     RATE=44100 before it: at that rate"""
 import ctypes as C, glob, os, subprocess, sys, time
-PORT = '3241'; USBIP = (sorted(glob.glob('/usr/lib/linux-tools/*/usbip')) or ['usbip'])[-1]; RATE = 48000; RAW = '/tmp/mbox2play.raw'
+PORT = '3241'; USBIP = (sorted(glob.glob('/usr/lib/linux-tools/*/usbip')) or ['usbip'])[-1]; RATE = int(os.environ.get('RATE', 48000)); RAW = '/tmp/mbox2play.raw'
 a = C.CDLL('libasound.so.2'); a.snd_strerror.restype = C.c_char_p; a.snd_pcm_writei.restype = C.c_long; a.snd_pcm_writei.argtypes = [C.c_void_p, C.c_char_p, C.c_ulong]
 a.snd_pcm_format_value.restype = C.c_int; fails = 0
 def check(name, ok, note=''):

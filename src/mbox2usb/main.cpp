@@ -37,18 +37,24 @@ void Print(const std::string& line) {
 // Stands in for the Mbox 2's clock: 1 ms of audio at a time.
 void FakeClock(mbox2usb::Server* server, std::FILE* file, double ppm) {
   using namespace std::chrono;
-  std::vector<uint8_t> block(mbox2usb::kFramesPerMs * mbox2usb::kFrameBytes), spdif(block.size());
-  uint32_t count = 0;
+  using mbox2usb::Server;
+  uint8_t block[mbox2usb::kAudioPacket];
+  uint32_t counts[Server::kInputCount] = {};
+  mbox2usb::Milliseconds inputs[Server::kInputCount], play;
   const auto start = steady_clock::now();
   for (int64_t n = 1; !g_stop; ++n) {
     std::this_thread::sleep_until(start + duration_cast<steady_clock::duration>(duration<double>(static_cast<double>(n) / 1000 / (1 + ppm / 1e6))));
-    for (size_t i = 0; i < block.size(); i += mbox2usb::kFrameBytes, ++count) {
-      for (size_t b = 0; b < 3; ++b) block[i + b] = static_cast<uint8_t>(count >> 8 * b), block[i + 3 + b] = static_cast<uint8_t>(~count >> 8 * b);
-      for (size_t b = 0; b < 3; ++b) spdif[i + b] = block[i + 3 + b], spdif[i + 3 + b] = block[i + b];
+    for (const auto input : {Server::kLine, Server::kSpdif}) {
+      const int frames = inputs[input].Next(server->record_rate(input));
+      for (int i = 0; i < frames; ++i, ++counts[input]) {
+        const uint32_t left = input == Server::kLine ? counts[input] : ~counts[input];
+        for (int b = 0; b < 3; ++b) block[i * 6 + b] = static_cast<uint8_t>(left >> 8 * b), block[i * 6 + 3 + b] = static_cast<uint8_t>(~left >> 8 * b);
+      }
+      server->Push(input, block, frames);
     }
-    server->Push(block.data(), spdif.data(), mbox2usb::kFramesPerMs);
-    server->Pull(block.data(), mbox2usb::kFramesPerMs);
-    if (file) std::fwrite(block.data(), 1, block.size(), file);
+    const int frames = play.Next(server->play_rate());
+    server->Pull(block, frames);
+    if (file) std::fwrite(block, mbox2usb::kFrameBytes, static_cast<size_t>(frames), file);
   }
 }
 }  // namespace

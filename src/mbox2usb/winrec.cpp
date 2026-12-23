@@ -1,7 +1,7 @@
 // Test recorder for the virtual Mbox 2 on Windows, through WASAPI.
 //   winrec count SEC    exclusive mode, 24-bit: checks the count of mbox2usb --loopback, frame by frame
 //   winrec level SEC    shared mode: peak and rms of both inputs
-// with `spdif` at the end from the S/PDIF input
+// Then `spdif` for the S/PDIF input, and 44100 to count at that rate.
 #include <windows.h>
 #include <audioclient.h>
 #include <avrt.h>
@@ -22,6 +22,7 @@ using Microsoft::WRL::ComPtr;
 int main(int argc, char** argv) {
   if (argc < 3) return 2;
   const bool count_mode = !std::strcmp(argv[1], "count"), spdif = argc > 3 && !std::strcmp(argv[3], "spdif");
+  const DWORD exact_rate = !std::strcmp(argv[argc - 1], "44100") ? 44100 : 48000;
   CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
   ComPtr<IMMDeviceEnumerator> all;
   ComPtr<IMMDeviceCollection> list;
@@ -51,7 +52,7 @@ int main(int argc, char** argv) {
   REFERENCE_TIME period = 0, shortest = 0;
   CHECK(client->GetDevicePeriod(&period, &shortest));
   WAVEFORMATEXTENSIBLE exact{};
-  exact.Format = {WAVE_FORMAT_EXTENSIBLE, 2, 48000, 288000, 6, 24, 22};
+  exact.Format = {WAVE_FORMAT_EXTENSIBLE, 2, exact_rate, exact_rate * 6, 6, 24, 22};
   exact.Samples.wValidBitsPerSample = 24;
   exact.dwChannelMask = 3;
   exact.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
@@ -68,7 +69,7 @@ int main(int argc, char** argv) {
   CHECK(client->GetService(IID_PPV_ARGS(&capture)));
   DWORD task = 0;
   AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
-  const int rate = count_mode ? 48000 : static_cast<int>(mix->nSamplesPerSec);
+  const int rate = count_mode ? static_cast<int>(exact_rate) : static_cast<int>(mix->nSamplesPerSec);
   const int64_t total = static_cast<int64_t>(std::atof(argv[2]) * rate);
   int64_t at = 0, wrong = 0;
   int breaks = 0;

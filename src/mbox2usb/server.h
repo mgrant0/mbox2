@@ -13,6 +13,8 @@
 #include <thread>
 #include <vector>
 
+#include "device.h"
+
 namespace mbox2usb {
 
 class Server {
@@ -24,12 +26,13 @@ class Server {
 
   ~Server() { Stop(); }
   void set_high_speed(bool on) { high_speed_ = on; }  // before Start()
+  void set_on_rate(std::function<void()> on_rate) { on_rate_ = std::move(on_rate); }  // the computer set a stream's rate; before Start()
   bool Start(uint16_t port, OnOut on_out, Log log, std::string* error);
   void Stop();
   // Event packets to the computer; dropped while nothing has the device open. Any thread.
   void Send(const uint8_t* packets, size_t size);
   void ReleaseOut();
-  // The next `frames` of playback (stereo, 24-bit little-endian), silence where there is none. Whoever calls this is the
+  // The next `frames` of playback at play_rate() (stereo, 24-bit little-endian), silence where there is none. Whoever calls this is the
   // clock: a transfer only finishes once it was taken here, and the computer sends the next one then.
   void Pull(uint8_t* out, int frames);
   struct PlayStats {
@@ -39,10 +42,17 @@ class Server {
     bool playing = false;
   };
   PlayStats play_stats();
-  // Recorded audio of the line and the S/PDIF input, in the format of Pull() and on the same clock; dropped while the computer
-  // isn't recording it. `spdif` may be null: silence.
-  void Push(const uint8_t* line, const uint8_t* spdif, int frames);
   enum Input { kLine, kSpdif, kInputCount };
+  // Recorded audio at record_rate(), in the format of Pull() and on the same clock; dropped while the computer isn't recording it.
+  // `in` may be null: silence.
+  void Push(Input input, const uint8_t* in, int frames);
+  void Idle(bool play);  // 1 ms of silence for every input, and with `play` 1 ms of playback thrown away
+  int play_rate();
+  int record_rate(Input input);
+  struct Open {
+    int play, line;  // the rates of the streams the computer has open; 0: not open
+  };
+  Open open();
   struct RecordStats {
     uint64_t frames = 0;  // handed to the computer
     uint64_t gaps = 0;    // times audio was lost because the computer didn't fetch it
@@ -66,10 +76,13 @@ class Server {
   struct Recording {
     uint32_t sequence;
     std::vector<uint8_t> packets;  // the packet descriptors as received
+    std::vector<uint32_t> sizes;   // audio for each, in bytes
     size_t bytes;                  // of audio needed to finish it
   };
   struct Record {  // one of the inputs
     uint8_t alternate = 0;
+    int rate = kDefaultRate;
+    Milliseconds packets, idle;
     std::deque<Recording> transfers;  // waiting for audio
     std::deque<uint8_t> audio;        // waiting for a transfer or for the rest of one
     bool losing = false;              // the computer isn't fetching; one gap until it does again
@@ -88,7 +101,7 @@ class Server {
   void Serve(Client* client);
   void Attached(std::intptr_t socket);
   void Play(uint32_t sequence, uint32_t length, const std::vector<uint8_t>& data, std::vector<uint8_t> packets);
-  bool Control(const uint8_t setup[8], std::vector<uint8_t>* reply);
+  bool Control(const uint8_t setup[8], const std::vector<uint8_t>& data, std::vector<uint8_t>* reply);
   // With mutex_ held.
   void Reply(uint32_t sequence, int32_t status, uint32_t actual, const uint8_t* data, size_t size);
   void Deliver();
@@ -101,6 +114,7 @@ class Server {
   std::vector<std::unique_ptr<Client>> clients_;  // accept thread; Stop() after it ended
   std::atomic<bool> stop_{false}, attached_{false};
   OnOut on_out_;
+  std::function<void()> on_rate_;
   Log log_;
 
   std::mutex mutex_;  // the attached connection: its socket for writing, and everything below
@@ -114,7 +128,9 @@ class Server {
   bool started_ = false;    // audio is being taken; before that a little has to collect
   bool ran_dry_ = false;    // it was, and ran out; a gap if more comes without a stop in between
   int waited_ = 0;          // frames of silence since the first transfer
-  int64_t clock_ = 0;       // frames pulled altogether
+  int64_t clock_ = 0;       // time pulled altogether, in 1/kClock ms
+  int play_rate_ = kDefaultRate;
+  Milliseconds play_idle_;
   PlayStats play_;
   Record records_[kInputCount];
 };

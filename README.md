@@ -9,7 +9,7 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 
 | | |
 |---|---|
-| Playback, main outputs | Works, 24-bit; 48 kHz in Windows, 44.1 or 48 kHz in ASIO programs |
+| Playback, main outputs | Works, 24-bit, 44.1 or 48 kHz, in Windows and in ASIO programs |
 | Recording, inputs 1 and 2 | Works, the same |
 | MIDI in and out | Works |
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
@@ -18,11 +18,7 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | S/PDIF output | Works, same sound as the main outputs |
 | S/PDIF input, in Windows and in ASIO programs | Built, but not tested with a real device yet |
 
-## Not supported yet
-- [ ] Switching the Mbox 2 to 44.1 kHz from Windows' sound settings. For now, Windows always uses it at 48 kHz and converts 44.1 kHz
-  audio; only ASIO programs can switch it to 44.1 kHz.
-
-Built, but still to be tried with the real equipment:
+**Every known function of the Mbox 2 is supported.** Still to be tried with the real equipment:
 - [ ] S/PDIF input, with a digital source connected
 - [ ] Windows on ARM
 
@@ -61,8 +57,8 @@ The `build-x86` lines make the ASIO driver for 32-bit programs. The last line st
 
 ## How it works
 A small program talks to the Mbox 2 through VirtualBox's signed USB driver
-([usbipd-win](https://github.com/dorssel/usbipd-win)) and shows Windows a standard USB audio and MIDI device through a signed virtual
-USB port ([usbip-win2](https://github.com/vadimgrn/usbip-win2)). Windows' own drivers do the rest. The code is in `src/mbox2usb`, on
+([usbipd-win](https://github.com/dorssel/usbipd-win)) and exposes it to Windows as a standard USB audio and MIDI device through a
+signed virtual USB port ([usbip-win2](https://github.com/vadimgrn/usbip-win2)). Windows' own drivers do the rest. The code is in `src/mbox2usb`, on
 the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md).
 
 > **Got the Mbox 2 Mini?** Use the original project,

@@ -1,5 +1,4 @@
-// Converts stereo 24-bit little-endian audio between 44.1 and 48 kHz, for Windows' side while a music program has the Mbox 2 at
-// 44.1 kHz. Both rates come from the Mbox 2's one clock, so the ratio is exactly 160:147 and nothing drifts. Flat to 20 kHz; what
+// Converts stereo 24-bit little-endian audio between 44.1 and 48 kHz, for Windows' streams while the Mbox 2 runs at the other rate. Both rates come from the Mbox 2's one clock, so the ratio is exactly 160:147 and nothing drifts. Flat to 20 kHz; what
 // would fold back below 20 kHz is about 100 dB down. Delay: half of kTaps input frames.
 #pragma once
 
@@ -31,6 +30,10 @@ class Resampler {
     }
   }
 
+  void Reset() {
+    history_.assign(2 * (kTaps - 1), 0.0);
+    phase_ = 0;
+  }
   // Input frames still missing before Take(frames) can run.
   int Missing(int frames) const { return std::max(0, (phase_ + (frames - 1) * down_) / up_ + kTaps - Held()); }
   int Ready() const {
@@ -69,6 +72,23 @@ class Resampler {
 
   int up_, down_, phase_ = 0;
   std::vector<double> table_, history_;
+};
+
+// One stream's converter, whatever the rates.
+class Converter {
+ public:
+  // From now on. False: they are the same, so there is nothing to convert.
+  bool Set(int from_hz, int to_hz) {
+    Resampler* const wanted = from_hz == to_hz ? nullptr : from_hz > to_hz ? &down_ : &up_;
+    if (wanted && wanted != now_) wanted->Reset();
+    now_ = wanted;
+    return now_ != nullptr;
+  }
+  Resampler* operator->() { return now_; }
+
+ private:
+  Resampler up_{44100, 48000}, down_{48000, 44100};
+  Resampler* now_ = nullptr;
 };
 
 }  // namespace mbox2usb

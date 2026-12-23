@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "asio/log.h"
+#include "asio/names.h"
 #include "usbmidi.h"
 
 namespace mbox2usb {
@@ -18,13 +19,23 @@ constexpr int kOtherRateLooks = 8;     // before following a 44.1 or 48 kHz devi
 constexpr size_t kRoom = 96;  // MIDI bytes waiting (about 30 ms at MIDI's speed) before the computer has to wait
 static_assert(kFrameBytes == mbox2::asio::kFrameBytes);
 static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio::kSharedFrameBytes);
+constexpr DWORD kHold = 1000;  // ms a stream that just starts is kept waiting for the Mbox 2 to change its rate
+constexpr wchar_t kWindowsRate[] = L"WindowsRate";  // in the settings: the last one, so the first sound needs no change
+
+int SavedWindowsRate() {
+  DWORD value = 0, size = sizeof value;
+  RegGetValueW(HKEY_CURRENT_USER, mbox2::asio::kSettingsKey, kWindowsRate, RRF_RT_REG_DWORD, nullptr, &value, &size);
+  return value == mbox2::asio::kOtherRate ? mbox2::asio::kOtherRate : mbox2::asio::kRate;
+}
 }  // namespace
 
 bool Bridge::Start(std::string* error) {
-  if (!engine_.Open(kFrames, mbox2::asio::kRate, mbox2::asio::Clock::kInternal, this, this, error)) return false;
+  mode_ = windows_rate_ = SavedWindowsRate();
+  if (!engine_.Open(kFrames, mode_, mbox2::asio::Clock::kInternal, this, this, error)) return false;
   if (!share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames), mode_)) mbox2::asio::Log("no memory to share with the ASIO driver");
   engine_.Start();
   quit_ = false;
+  server_->set_on_rate([this] { share_.Wake(); });
   watcher_ = std::thread([this] { WatchMode(); });
   return true;
 }
@@ -38,28 +49,36 @@ void Bridge::Stop() {
 }
 
 void Bridge::Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t, int64_t) {
-  if (to_windows_) {
-    to_windows_->Put(input, frames);
-    int count = to_windows_->Ready();
-    converted_.resize(static_cast<size_t>(count) * kFrameBytes);
-    to_windows_->Take(converted_.data(), count);
-    if (spdif) {
-      spdif_to_windows_->Put(spdif, frames);  // as much as above, so as much is ready
-      converted_spdif_.resize(converted_.size());
-      spdif_to_windows_->Take(converted_spdif_.data(), count);
-    }
-    server_->Push(converted_.data(), spdif ? converted_spdif_.data() : nullptr, count);
-    count = from_windows_->Missing(frames);
+  Send(Server::kLine, &to_windows_[Server::kLine], input, frames);
+  Send(Server::kSpdif, &to_windows_[Server::kSpdif], spdif, frames);
+  if (from_windows_.Set(server_->play_rate(), mbox2::asio::ModeRate(mode_))) {
+    const int count = from_windows_->Missing(frames);
     converted_.resize(static_cast<size_t>(count) * kFrameBytes);
     server_->Pull(converted_.data(), count);
     from_windows_->Put(converted_.data(), count);
     from_windows_->Take(output, frames);
   } else {
-    server_->Push(input, spdif, frames);
     server_->Pull(output, frames);
   }
   const auto s = engine_.stats();
   share_.Turn(input, spdif, output, s.late_periods, s.capture_gaps, s.measured_rate);
+}
+
+void Bridge::Send(Server::Input input, Converter* converter, const uint8_t* audio, int frames) {
+  if (!converter->Set(mbox2::asio::ModeRate(mode_), server_->record_rate(input))) {
+    server_->Push(input, audio, frames);
+    return;
+  }
+  if (audio) {
+    (*converter)->Put(audio, frames);
+  } else {
+    converted_.assign(static_cast<size_t>(frames) * kFrameBytes, 0);
+    (*converter)->Put(converted_.data(), frames);
+  }
+  const int count = (*converter)->Ready();
+  converted_.resize(static_cast<size_t>(count) * kFrameBytes);
+  (*converter)->Take(converted_.data(), count);
+  server_->Push(input, converted_.data(), count);
 }
 
 void Bridge::WatchMode() {
@@ -73,9 +92,22 @@ void Bridge::WatchMode() {
     const auto recently = [now](ULONGLONG seen) { return seen && now - seen <= kRateBack; };
     int mode = wanted;
     if (!mode && recently(asio_seen)) continue;
-    if (!mode) mode = recently(record_seen) ? RecordMode() : mbox2::asio::kRate;
+    if (!mode) mode = recently(record_seen) ? RecordMode() : WindowsRate();
     if (mode != mode_) ChangeMode(mode);
   }
+}
+
+// The Mbox 2 only changes if none of the computer's streams wants the rate it has. Playback counts more than recording.
+int Bridge::WindowsRate() {
+  const Server::Open open = server_->open();
+  const int now = mbox2::asio::ModeRate(mode_), before = windows_rate_;
+  if (open.play == now || open.line == now) windows_rate_ = now;
+  else if (open.play || open.line) windows_rate_ = open.play ? open.play : open.line;
+  if (windows_rate_ != before) {
+    const DWORD value = static_cast<DWORD>(windows_rate_);
+    RegSetKeyValueW(HKEY_CURRENT_USER, mbox2::asio::kSettingsKey, kWindowsRate, REG_DWORD, &value, sizeof value);
+  }
+  return windows_rate_;
 }
 
 // S/PDIF on. The device connected there sets the rate; Windows' audio is only converted if we know about it.
@@ -83,7 +115,7 @@ int Bridge::RecordMode() {
   using namespace mbox2::asio;
   if (!ModeSpdif(mode_)) {
     other_rate_ = 0;
-    return SharedMode(kRate, true);
+    return SharedMode(ModeRate(mode_), true);
   }
   const int hz = ModeRate(mode_), other = hz == kRate ? kOtherRate : kRate;
   other_rate_ = std::abs(engine_.stats().measured_rate - other) < other / 100 ? other_rate_ + 1 : 0;
@@ -98,28 +130,16 @@ void Bridge::ChangeMode(int mode) {
   mbox2::asio::Log("changing to %d Hz%s", hz, spdif ? ", S/PDIF input on" : "");
   share_.Switching();
   engine_.Stop();
-  // Windows' streams go on meanwhile, in silence, so its drivers notice nothing.
+  // Windows' streams go on meanwhile, in silence, so its drivers notice nothing. Playback that is just starting waits instead, so
+  // nothing of it is lost.
   std::atomic<bool> done{false};
+  const bool hold = !server_->play_stats().playing;
   std::thread filler([&] {
-    std::vector<uint8_t> block(static_cast<size_t>(kFramesPerMs) * kFrameBytes);
     const DWORD start = timeGetTime();
     for (DWORD n = 0; !done; Sleep(1)) {
-      for (; n < timeGetTime() - start; ++n) {
-        std::fill(block.begin(), block.end(), uint8_t{0});
-        server_->Push(block.data(), nullptr, kFramesPerMs);
-        server_->Pull(block.data(), kFramesPerMs);
-      }
+      for (; n < timeGetTime() - start; ++n) server_->Idle(!hold || n > kHold);
     }
   });
-  if (hz == mbox2::asio::kRate) {
-    to_windows_.reset();
-    spdif_to_windows_.reset();
-    from_windows_.reset();
-  } else {
-    to_windows_.emplace(hz, mbox2::asio::kRate);
-    spdif_to_windows_.emplace(hz, mbox2::asio::kRate);
-    from_windows_.emplace(mbox2::asio::kRate, hz);
-  }
   mode_ = mode;
   std::string error;
   const bool ok = engine_.Restart(hz, spdif ? mbox2::asio::Clock::kSpdif : mbox2::asio::Clock::kInternal, &error);

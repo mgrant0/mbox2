@@ -127,6 +127,13 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     Windows' audio converted. UNTESTED: a real source, and that change of rate. Checked: `linuxrec.py` at both speeds; `winrec count` on
     both devices at once, bit for bit; real Mbox 2 with the loop cable: on and off by itself, ASIO at 44.1 with and without S/PDIF
     meanwhile, no breaks. Adding the interface made Windows create a new "Speakers (Mbox 2)" entry once; the default moved along.
+- 44.1 kHz for Windows' streams, 2026-12-23: each format has both rates, set per endpoint (class request SET_CUR). `Bridge::WindowsRate`
+  picks the Mbox 2's: it changes only if no open stream wants the rate it has, and playback counts more than recording. Streams at the
+  other rate go through a `Converter`. The last rate is kept (HKCU WindowsRate) for the next start. A change takes about 0.1 s; playback
+  that is just starting is held for it (`Server::Idle(false)`), other streams get silence.
+  - Checked: Linux at both rates and speeds (`RATE=44100 linuxrec.py`, `linuxplay.py`); Windows in loopback, bit for bit in exclusive mode,
+    three streams at different rates at once; real Mbox 2: 44.1 alone, 44.1 playback during a 48 recording (no change), during ASIO at 48,
+    then S/PDIF, no breaks. Untried: which rate Windows picks for a new device.
 - Automatic mode, 2026-12-22 (`auto.*`, `mbox2usb --auto`, `--stop`; installed as `mbox2usbw.exe`, the same without a window): Windows'
   notice of a new USB device (CM_Register_Notification) starts it, a look every 15 s is the backup. It attaches with usbip.exe,
   and detaches its own port when the Mbox 2 is gone, on --stop and before sleep. Retries after a failure: 5 s, doubling up to 60 s.

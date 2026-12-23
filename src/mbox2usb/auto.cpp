@@ -144,14 +144,9 @@ bool Session(const AutoOptions& options) {
   std::thread clock;
   if (options.loopback) {  // silence at about the right speed
     clock = std::thread([&] {
-      std::vector<uint8_t> block(static_cast<size_t>(kFramesPerMs) * kFrameBytes);
       const ULONGLONG start = GetTickCount64();
       for (ULONGLONG n = 0; !clock_stop; Sleep(1)) {
-        for (; n < GetTickCount64() - start; ++n) {
-          server.Push(block.data(), nullptr, kFramesPerMs);
-          server.Pull(block.data(), kFramesPerMs);
-          std::fill(block.begin(), block.end(), uint8_t{0});
-        }
+        for (; n < GetTickCount64() - start; ++n) server.Idle(true);
       }
     });
   }

@@ -1,5 +1,6 @@
 // Test player for the virtual Mbox 2 on Windows, through WASAPI.
-//   winplay pattern SEC    exclusive mode, 24-bit: a counting pattern (loud noise: only for mbox2usb --loopback)
+//   winplay pattern SEC [44100]    exclusive mode, 24-bit: a counting pattern (loud noise: only for mbox2usb --loopback)
+//   winplay silence SEC [44100]    exclusive mode, 24-bit
 //   winplay tone SEC [DB]  shared mode: a quiet 440 Hz tone, -36 dBFS or DB (at most -20)
 // Both print how evenly Windows took the audio.
 #include <windows.h>
@@ -22,7 +23,8 @@ using Microsoft::WRL::ComPtr;
 
 int main(int argc, char** argv) {
   if (argc < 3) return 2;
-  const bool pattern = !std::strcmp(argv[1], "pattern");
+  const bool silence = !std::strcmp(argv[1], "silence"), pattern = silence || !std::strcmp(argv[1], "pattern");
+  const DWORD exact_rate = !std::strcmp(argv[argc - 1], "44100") ? 44100 : 48000;
   CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
   ComPtr<IMMDeviceEnumerator> all;
   ComPtr<IMMDeviceCollection> list;
@@ -60,7 +62,7 @@ int main(int argc, char** argv) {
   REFERENCE_TIME period = 0, shortest = 0;
   CHECK(client->GetDevicePeriod(&period, &shortest));
   WAVEFORMATEXTENSIBLE exact{};
-  exact.Format = {WAVE_FORMAT_EXTENSIBLE, 2, 48000, 288000, 6, 24, 22};
+  exact.Format = {WAVE_FORMAT_EXTENSIBLE, 2, exact_rate, exact_rate * 6, 6, 24, 22};
   exact.Samples.wValidBitsPerSample = 24;
   exact.dwChannelMask = 3;
   exact.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
@@ -71,7 +73,7 @@ int main(int argc, char** argv) {
     if (r == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
       UINT32 aligned = 0;
       CHECK(client->GetBufferSize(&aligned));
-      period = static_cast<REFERENCE_TIME>(1e7 * aligned / 48000 + 0.5);
+      period = static_cast<REFERENCE_TIME>(1e7 * aligned / exact_rate + 0.5);
       client.Reset();
       CHECK(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client));
       r = client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, period, &exact.Format, nullptr);
@@ -94,7 +96,7 @@ int main(int argc, char** argv) {
   CHECK(client->GetService(IID_PPV_ARGS(&clock)));
   DWORD task = 0;
   AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
-  const int rate = pattern ? 48000 : static_cast<int>(mix->nSamplesPerSec);
+  const int rate = pattern ? static_cast<int>(exact_rate) : static_cast<int>(mix->nSamplesPerSec);
   const int64_t length = static_cast<int64_t>(std::atof(argv[2]) * rate), total = length + rate / 10;
   int64_t at = 0;
   auto fill = [&](UINT32 frames) -> HRESULT {
@@ -103,7 +105,7 @@ int main(int argc, char** argv) {
     if (FAILED(r)) return r;
     for (UINT32 i = 0; i < frames; ++i, ++at) {
       if (pattern) {
-        const uint32_t v = at < length ? static_cast<uint32_t>(at + 1) : 0, w = at < length ? ~v : 0;
+        const uint32_t v = at < length && !silence ? static_cast<uint32_t>(at + 1) : 0, w = at < length && !silence ? ~v : 0;
         for (int b = 0; b < 3; ++b) data[i * 6 + b] = static_cast<BYTE>(v >> 8 * b), data[i * 6 + 3 + b] = static_cast<BYTE>(w >> 8 * b);
       } else {
         const double edge = std::clamp(std::min(at, length - at) / (rate * 0.05), 0.0, 1.0);
