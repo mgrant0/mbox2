@@ -11,9 +11,12 @@
 namespace mbox2::asio {
 
 // The number at the end changes with the layout.
-inline constexpr wchar_t kSharedMemory[] = L"Local\\Mbox2Usb-asio-memory-1";
-inline constexpr wchar_t kSharedTick[] = L"Local\\Mbox2Usb-asio-tick-1";
-inline constexpr wchar_t kSharedClient[] = L"Local\\Mbox2Usb-asio-client-1";  // exists while a driver is connected: one at a time
+#ifndef MBOX2_SHARED_NAME  // sharetest has its own, to leave the running program alone
+#define MBOX2_SHARED_NAME L"asio"
+#endif
+inline constexpr wchar_t kSharedMemory[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-memory-1";
+inline constexpr wchar_t kSharedTick[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-tick-1";
+inline constexpr wchar_t kSharedClient[] = L"Local\\Mbox2Usb-" MBOX2_SHARED_NAME L"-client-1";  // exists while a driver is connected: one at a time
 
 inline constexpr int kSharedBlock = 64;  // frames per turn
 inline constexpr int kSharedFrameBytes = 6;  // stereo, 24-bit little-endian

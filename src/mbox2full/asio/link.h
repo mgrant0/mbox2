@@ -41,6 +41,7 @@ class Link {
   void Run();
   void Turn();
   int Ahead(int frames) const;
+  void LogDropouts();
 
   Shared* shared_ = nullptr;
   HANDLE memory_ = nullptr, tick_ = nullptr, claim_ = nullptr;
@@ -57,6 +58,17 @@ class Link {
 
   std::atomic<uint64_t> callbacks_{0}, skipped_{0};
   std::atomic<double> max_process_us_{0};
+  // When the output came too late, for the log: the time, how long the host's longest turn before it took, and by how many frames
+  // this thread was behind when it woke up.
+  struct Dropout {
+    SYSTEMTIME time;
+    int turn_us, behind;
+  };
+  static constexpr size_t kDropouts = 200;
+  std::vector<Dropout> dropouts_;  // room for kDropouts, so the audio thread never allocates
+  uint64_t dry_seen_ = 0;
+  double turn_us_ = 0;
+  int64_t behind_ = 0;
   uint64_t dry_ = 0, device_late_ = 0, device_gaps_ = 0;  // as they were at Start()
 };
 

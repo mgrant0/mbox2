@@ -1,11 +1,12 @@
-// Checks the way between the ASIO driver and the program without a Mbox 2: sharetest
+// Checks the way between the ASIO driver and the program without a Mbox 2: sharetest [FRAMES HOST_MS TIMES]
 // A clock stands in for the Mbox 2 and counts in the input. The "host" sends its input back, so every output sample must be the
 // input from exactly buffer + ahead frames before. Then with a slow host, a stalled one, Windows' audio mixed in, and a lost Mbox 2.
-// Not while the real program runs: both use the same names.
+// The real program can keep running.
 #include <windows.h>
 #include <timeapi.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -98,10 +99,14 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   timeBeginPeriod(1);
   SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
   bool ok = true;
+  if (argc == 4) {
+    for (int i = 0; i < std::atoi(argv[3]); ++i) ok &= Case("as asked", std::atoi(argv[1]), std::atof(argv[2]), false, 0, false);
+    return ok ? 0 : 1;
+  }
   ok &= Case("buffer 64", 64, 0, false, 0, false);
   ok &= Case("buffer 64, host 0.8 ms", 64, 0.8, false, 0, false);
   ok &= Case("buffer 128, host 1.8 ms", 128, 1.8, false, 0, false);

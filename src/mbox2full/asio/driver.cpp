@@ -253,23 +253,41 @@ ASIOError Driver::disposeBuffers() {
   return ASE_OK;
 }
 
+// A menu, as that needs nothing from the host: what is going on, and the buffer sizes to pick from.
 ASIOError Driver::controlPanel() {
-  wchar_t text[1024];
-  if (callbacks_) {
-    const Engine::Stats s = engine_.stats();
-    const int in = engine_.input_latency(frames_), out = engine_.output_latency(frames_);
-    swprintf_s(text,
-               L"Buffer: %ld samples (%.1f ms) at 48 kHz. Pick the size in your DAW's audio settings.\n"
-               L"Latency: input %d, output %d samples (%.1f ms round trip, estimated).\n\n"
-               L"Since start: %llu buffers. Output ran dry %llu times, %llu input packets lost.\n\n"
-               L"Log: %%LOCALAPPDATA%%\\%s\\driver.log",
-               frames_, frames_ * 1000.0 / kRate, in, out, (in + out) * 1000.0 / kRate, s.callbacks, s.late_periods,
-               s.capture_gaps, kLogFolder);
-  } else {
-    swprintf_s(text, L"Buffer sizes: %d to %d samples in steps of %d, at 48 kHz.\n\nLog: %%LOCALAPPDATA%%\\%s\\driver.log",
-               kSharedBlock, kMaxFrames, kSharedBlock, kLogFolder);
+  constexpr long kSizes[] = {64, 128, 192, 256, 384, 512, 1024, 2048};
+  static_assert(LinkFramesAllowed(kSizes[0]) && LinkFramesAllowed(kSizes[4]));
+  const long current = callbacks_ ? frames_ : PreferredFrames();
+  const HMENU menu = CreatePopupMenu();
+  if (!menu) return ASE_NoMemory;
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Buffer size, with the delay from input to output (estimated):");
+  for (const long size : kSizes) {
+    wchar_t text[80];
+    swprintf_s(text, L"%ld samples\t%.1f ms", size, (engine_.input_latency(size) + engine_.output_latency(size)) * 1000.0 / kRate);
+    AppendMenuW(menu, MF_STRING | (size == current ? MF_CHECKED : 0), static_cast<UINT_PTR>(size), text);
   }
-  MessageBoxW(window_, text, kRegistryName, MB_OK | MB_ICONINFORMATION);
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  if (callbacks_) {
+    wchar_t text[160];
+    const Engine::Stats s = engine_.stats();
+    swprintf_s(text, L"Dropouts since start: %llu (the music program was too late), %llu (USB)", s.input_waits, s.late_periods - s.input_waits + s.capture_gaps);
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text);
+  }
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Always 48 kHz, 24-bit");
+  // Menus need an owner on this thread; the host's window may not be, or be missing.
+  const HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", kRegistryName, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+  POINT at{};
+  GetCursorPos(&at);
+  SetForegroundWindow(owner);
+  const long picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, owner, nullptr);
+  DestroyMenu(menu);
+  DestroyWindow(owner);
+  if (window_) SetForegroundWindow(window_);
+  if (!picked || picked == current) return ASE_OK;
+  const DWORD value = static_cast<DWORD>(picked);
+  if (RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"BufferFrames", REG_DWORD, &value, sizeof value) != ERROR_SUCCESS) return ASE_HWMalfunction;
+  Log("buffer size set to %ld", picked);
+  if (callbacks_) Tell(kAsioResetRequest);  // the host then asks for the size again
   return ASE_OK;
 }
 

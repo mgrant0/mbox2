@@ -23,13 +23,13 @@ int64_t QpcNanoseconds() {
 
 }  // namespace
 
-// How far the output is put ahead of the earliest possible place, which would leave the host 1 ms to compute. This gives it about
-// as long as a buffer lasts. HKCU\Software\Mbox2Usb AheadFrames overrides it.
+// How far the output is put ahead of the earliest possible place, which would leave the host 1 ms to compute. This gives it a
+// buffer's length and at least 0.6 ms more; with a block less, a busy host was late now and then. HKCU\Software\Mbox2Usb AheadFrames overrides it.
 int Link::Ahead(int frames) const {
   DWORD value = 0, size = sizeof value;
   if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"AheadFrames", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
     return static_cast<int>(std::min<DWORD>(value, 4096));
-  return std::max(frames - kSharedBlock, kSharedBlock);
+  return frames;
 }
 
 bool Link::Map(std::string* error) {
@@ -83,7 +83,11 @@ void Link::Start() {
   next_ = start_ = shared_->position;
   callbacks_ = skipped_ = 0;
   max_process_us_ = 0;
-  dry_ = shared_->dry;
+  dry_ = dry_seen_ = shared_->dry;
+  dropouts_.clear();
+  dropouts_.reserve(kDropouts);
+  turn_us_ = 0;
+  behind_ = 0;
   device_late_ = shared_->device_late;
   device_gaps_ = shared_->device_gaps;
   const int64_t first = next_ + frames_ + Ahead(frames_);
@@ -96,13 +100,32 @@ void Link::Start() {
 
 void Link::Stop() {
   if (!is_open()) return;
+  bool stopped = false;
   EnterCriticalSection(&lock_);
   if (running_) {
+    stopped = true;
     shared_->running = 0;
     shared_->out_begin = shared_->out_end.load();  // silent at once
   }
   running_ = false;
   LeaveCriticalSection(&lock_);
+  if (stopped) LogDropouts();
+}
+
+// One line per second that had any.
+void Link::LogDropouts() {
+  for (size_t i = 0; i < dropouts_.size();) {
+    const Dropout first = dropouts_[i];
+    int count = 0, turn = 0, behind = 0;
+    for (; i < dropouts_.size() && dropouts_[i].time.wSecond == first.time.wSecond && dropouts_[i].time.wMinute == first.time.wMinute; ++i) {
+      ++count;
+      turn = std::max(turn, dropouts_[i].turn_us);
+      behind = std::max(behind, dropouts_[i].behind);
+    }
+    Log("ASIO output too late at %02d:%02d:%02d: %d times; longest turn %.1f ms, up to %d frames behind", first.time.wHour, first.time.wMinute, first.time.wSecond, count,
+        turn / 1000.0, behind);
+  }
+  if (dropouts_.size() == kDropouts) Log("ASIO output too late: only the first %zu are listed", kDropouts);
 }
 
 void Link::Close() {
@@ -133,6 +156,7 @@ Engine::Stats Link::stats() const {
   if (shared_) {
     s.periods = static_cast<uint64_t>(shared_->position - start_) / kSharedBlock;
     s.late_periods = shared_->dry - dry_ + shared_->device_late - device_late_;
+    s.input_waits = shared_->dry - dry_;
     s.capture_gaps = shared_->device_gaps - device_gaps_;
   }
   return s;
@@ -168,6 +192,7 @@ void Link::Turn() {
   // So late that this buffer's output could no longer be heard: leave out whole buffers, which keeps the delay the same.
   const int64_t ahead = shared_->out_end - next_ - frames_;  // Ahead() as it was at Start()
   const int64_t behind = shared_->position - next_ - frames_;
+  behind_ = std::max(behind_, behind);
   int64_t skip = 0;
   if (behind >= ahead + frames_) {
     skip = behind / frames_ * frames_;
@@ -177,13 +202,24 @@ void Link::Turn() {
   SharedPieces(shared_->input, next_, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(in_.data() + at, ring, bytes); });
   const int64_t begin = QpcNanoseconds();
   client_->Process(in_.data(), nullptr, out_.data(), frames_, next_ - start_, begin);
-  max_process_us_ = std::max(max_process_us_.load(), static_cast<double>(QpcNanoseconds() - begin) / 1000);
+  const double took = static_cast<double>(QpcNanoseconds() - begin) / 1000;
+  max_process_us_ = std::max(max_process_us_.load(), took);
+  turn_us_ = std::max(turn_us_, took);
   ++callbacks_;
   const int64_t to = next_ + frames_ + ahead;
   SharedPieces(shared_->output, to, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, out_.data() + at, bytes); });
   if (skip) shared_->out_begin = to;
   shared_->out_end = to + frames_;
   next_ += frames_;
+  if (const uint64_t dry = shared_->dry; dry != dry_seen_) {
+    if (dropouts_.size() < kDropouts) {
+      Dropout d{{}, static_cast<int>(turn_us_), static_cast<int>(behind_)};
+      GetLocalTime(&d.time);
+      dropouts_.push_back(d);
+    }
+    dry_seen_ = dry;
+  }
+  if (behind < frames_) turn_us_ = took, behind_ = 0;  // caught up
 }
 
 }  // namespace mbox2::asio

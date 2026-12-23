@@ -5,6 +5,7 @@
 //   asiotest [--dll PATH | --registered] info
 //   asiotest [--dll PATH | --registered] run SECONDS [--rate HZ] [--buffer N] [--signal tone|chirp|silence]
 //            [--freq HZ] [--level DBFS] [--record OUT.wav] [--no-timeinfo] [--stall SECONDS] [--load MS]
+//   asiotest [--dll PATH | --registered] panel    opens the control panel, then prints the preferred buffer size
 //
 // --rate asks the driver for 44100 or 48000 (setSampleRate) before anything else; info and run use the
 // driver's rate either way.
@@ -436,7 +437,7 @@ int wmain(int argc, wchar_t** argv) {
       g_signal = s == L"chirp" ? Signal::kChirp : s == L"silence" ? Signal::kSilence : Signal::kTone;
     } else positional.push_back(a);
   }
-  if (positional.empty() || (positional[0] != L"info" && positional[0] != L"run")) {
+  if (positional.empty() || (positional[0] != L"info" && positional[0] != L"run" && positional[0] != L"panel")) {
     fprintf(stderr,
             "usage: asiotest [--dll PATH | --registered] info\n"
             "       asiotest [--dll PATH | --registered] run SECONDS [--rate HZ] [--buffer N] [--signal tone|chirp|silence]\n"
@@ -490,7 +491,15 @@ int wmain(int argc, wchar_t** argv) {
   g_driver->getSampleRate(&current);
   g_rate = static_cast<int>(current);
   if (stall_seconds >= 0) g_stall_at = static_cast<int64_t>(stall_seconds * g_rate);
-  const int result = command == L"info" ? Info() : Run(seconds, frames, record);
+  int result = 0;
+  if (command == L"panel") {
+    long low = 0, high = 0, preferred = 0, step = 0;
+    PrintError("controlPanel", g_driver->controlPanel());
+    g_driver->getBufferSize(&low, &high, &preferred, &step);
+    printf("preferred buffer: %ld\n", preferred);
+  } else {
+    result = command == L"info" ? Info() : Run(seconds, frames, record);
+  }
   g_driver->Release();
   CoUninitialize();
   return result;
