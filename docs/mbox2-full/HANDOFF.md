@@ -137,7 +137,15 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
 - usbip-win2 0.9.8.1 (`winget install vadimgrn.usbip-win2`) has a confirmed blue screen (PFN_LIST_CORRUPT 4E/9A, issue 209)
   in its default receive mode, fixed after that release. ALWAYS attach with `--receive-mode low-latency`, which its author
   confirms avoids it. Winget's other version, 0.9.7.8, has a memory corruption bug: don't use it.
-- mbox2usb and the ASIO driver can't have the Mbox 2 at the same time. Later the helper owns it and the ASIO driver talks to it.
+- ASIO driver "Mbox 2" (rewritten 2026-12-22; overrides the ASIO notes above): mbox2usb has the Mbox 2, and the driver swaps audio with it through
+  shared memory (`asio/shared.h`, `asio/link.*`, `src/mbox2usb/share.*`). 2 in / 2 out, 48 kHz, buffers 64-2048 in steps of 64, one ASIO
+  program at a time, 64-bit only. Its output is mixed with Windows'. No S/PDIF input or clock choice yet.
+  - Reported round trip: 12.7 ms at 64, 14.0 at 128, 19.4 at 256 (2.7, 1.6 and 1.4 ms more than the old direct driver). Calculated from
+    the old cable measurement, NOT measured with a cable since. HKCU\Software\Mbox2Usb AheadFrames changes the reserve.
+  - `sharetest` (no Mbox 2 needed): every sample at exactly that delay, also after a 200 ms stall. Real Mbox 2: 32 s at 64-256 with
+    up to 60% load, together with Windows playback and recording: no dropouts; 1000 MIDI notes each way during ASIO intact. asiotest's
+    "late" callbacks at 64 are normal: the Mbox 2 sends every 1 ms, and a buffer lasts 1.33 ms.
+  - Losing the Mbox 2 makes the driver ask the host for a reset. Untried: Live, hours of use, uninstall.ps1 with the driver.
 - Before a release: a USB ID of our own (1209:0003 is a pid.codes test ID; theirs are free for open source), GPL-3 like
   the Mini project whose code is reused, .gitignore entries, an install script (winget: dorssel.usbipd-win, usbip-win2).
 - Firmware is the fallback only; the owner has no spare unit.

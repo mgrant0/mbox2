@@ -1,0 +1,68 @@
+#include "share.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace mbox2usb {
+namespace {
+using namespace mbox2::asio;
+
+int32_t Sample(const uint8_t* p) { return static_cast<int32_t>(static_cast<uint32_t>(p[0]) << 8 | static_cast<uint32_t>(p[1]) << 16 | static_cast<uint32_t>(p[2]) << 24) >> 8; }
+
+void Mix(uint8_t* to, const uint8_t* from, size_t bytes) {
+  for (size_t i = 0; i < bytes; i += 3) {
+    const int32_t sum = std::clamp(Sample(to + i) + Sample(from + i), -0x800000, 0x7fffff);
+    for (size_t b = 0; b < 3; ++b) to[i + b] = static_cast<uint8_t>(sum >> 8 * b);
+  }
+}
+}  // namespace
+
+Share::~Share() {
+  Stop();
+  if (shared_) UnmapViewOfFile(shared_);
+  if (memory_) CloseHandle(memory_);
+  if (tick_) CloseHandle(tick_);
+}
+
+bool Share::Start(int input_latency, int output_latency) {
+  if (!shared_) {
+    if (!memory_) memory_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), kSharedMemory);
+    if (!tick_) tick_ = CreateEventW(nullptr, FALSE, FALSE, kSharedTick);
+    if (memory_ && tick_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
+    if (!shared_) return false;
+  }
+  // A driver may still hold the memory from before: only `position` going on from there keeps its old output in the past.
+  shared_->input_latency = input_latency;
+  shared_->output_latency = output_latency;
+  had_output_ = false;
+  ++shared_->session;
+  shared_->alive = 1;
+  return true;
+}
+
+void Share::Stop() {
+  if (!shared_) return;
+  shared_->alive = 0;
+  SetEvent(tick_);
+}
+
+void Share::Turn(const uint8_t* input, uint8_t* output, uint64_t late, uint64_t gaps) {
+  if (!shared_) return;
+  const int64_t position = shared_->position;
+  SharedPieces(shared_->input, position, kSharedBlock, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, input + at, bytes); });
+  const int64_t end = std::min<int64_t>(shared_->out_end, position + kSharedBlock);
+  const int64_t begin = std::max<int64_t>(shared_->out_begin, position);
+  if (begin < end) {
+    uint8_t* to = output + (begin - position) * kSharedFrameBytes;
+    SharedPieces(shared_->output, begin, end - begin, [&](uint8_t* ring, size_t at, size_t bytes) { Mix(to + at, ring, bytes); });
+  }
+  const bool full = end == position + kSharedBlock && begin < end;
+  if (had_output_ && !full && shared_->running) ++shared_->dry;
+  had_output_ = full;
+  shared_->device_late = late;
+  shared_->device_gaps = gaps;
+  shared_->position = position + kSharedBlock;
+  if (shared_->running) SetEvent(tick_);
+}
+
+}  // namespace mbox2usb

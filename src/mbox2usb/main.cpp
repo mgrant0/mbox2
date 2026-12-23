@@ -5,7 +5,7 @@
 // --loopback leaves the Mbox 2 alone, to test the USB side: MIDI goes straight back, and playback is taken by a clock that
 // is N parts per million fast and written to FILE (raw, stereo, 24-bit little-endian). The computer records a count
 // from that clock: up on the left, its complement on the right.
-// The Mbox 2 can only be used by one program at a time, so for now not together with the ASIO driver.
+// The ASIO driver gets at the Mbox 2 through this program too (share.h), so everything works at the same time.
 #include <atomic>
 #include <chrono>
 #include <csignal>

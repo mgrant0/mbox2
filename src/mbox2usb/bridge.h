@@ -10,6 +10,7 @@
 #include "asio/engine.h"
 #include "device.h"
 #include "server.h"
+#include "share.h"
 
 namespace mbox2usb {
 
@@ -31,6 +32,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   void PutIncoming(const uint8_t* message, size_t size) override;
 
   Server* server_;
+  Share share_;
   mbox2::asio::Engine engine_;
   std::atomic<bool> lost_{false};
   std::mutex mutex_;

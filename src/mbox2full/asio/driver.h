@@ -1,4 +1,5 @@
-// The IASIO COM object DAWs load: four inputs (two analog, two S/PDIF) and two outputs, 24-bit at 48 kHz, on top of Engine.
+// The IASIO COM object DAWs load: two inputs and two outputs, 24-bit at 48 kHz. The program in src/mbox2usb has the Mbox 2; this
+// swaps audio with it (link.h), so Windows' own sound and MIDI keep working meanwhile.
 // Adapted from src/asio/driver.h in ItsMeATaco/mbox2-mini-open-firmware.
 #pragma once
 
@@ -8,7 +9,7 @@
 #include <vector>
 
 #include "asio/asio_sdk.h"
-#include "asio/engine.h"
+#include "asio/link.h"
 
 namespace mbox2::asio {
 
@@ -59,13 +60,13 @@ class Driver final : public IASIO, private Engine::Client {
   void Tell(long selector);
 
   std::atomic<ULONG> refs_{1};
-  Engine engine_;
+  Link engine_;
   std::string error_;
   bool initialized_ = false;
   HWND window_ = nullptr;
 
   std::vector<uint8_t> memory_;
-  void* inputs_[kInputs][2] = {};   // [channel][buffer half], null for channels the host didn't ask for
+  void* inputs_[kChannels][2] = {};   // [channel][buffer half], null for channels the host didn't ask for
   void* outputs_[kChannels][2] = {};
   ASIOCallbacks* callbacks_ = nullptr;
   bool time_info_ = false;

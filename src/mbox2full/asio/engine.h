@@ -19,7 +19,7 @@
 // can have the device, so MIDI works while the audio does. Trouble with MIDI never stops the audio.
 //
 // The DAW computes on the engine's thread. Meanwhile the device plays from output already handed to Windows: as much
-// as one buffer lasts, plus a safety margin (HKCU\Software\Mbox2FullAsio SafetyMs).
+// as one buffer lasts, plus a safety margin (HKCU\Software\Mbox2Usb SafetyMs).
 #pragma once
 
 #include <windows.h>

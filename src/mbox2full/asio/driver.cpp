@@ -7,12 +7,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <mutex>
-#include <thread>
 #include <new>
 
 #include "asio/log.h"
-#include "asio/midi_ports.h"
 #include "asio/names.h"
 
 namespace mbox2::asio {
@@ -35,60 +32,15 @@ void Split(int64_t value, T* out) {
   out->lo = static_cast<unsigned long>(static_cast<uint64_t>(value) & 0xFFFFFFFFu);
 }
 
-// HKCU Software\Mbox2FullAsio BufferFrames, else the default.
+// HKCU Software\Mbox2Usb BufferFrames, else the default.
 long PreferredFrames() {
   DWORD value = 0, size = sizeof value;
   if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"BufferFrames", RRF_RT_REG_DWORD, nullptr, &value, &size) !=
           ERROR_SUCCESS ||
-      !BufferAllowed(static_cast<long>(value))) {
+      !LinkFramesAllowed(static_cast<long>(value))) {
     return kDefaultFrames;
   }
   return static_cast<long>(value);
-}
-
-// Shared by the DLL's driver objects: hosts may make a new one before they release the old one.
-std::mutex g_midi_lock;
-int g_midi_users = 0;
-std::thread g_midi_opener;
-HANDLE g_midi_stop = nullptr;
-MidiPorts& Midi() {
-  static auto* ports = new MidiPorts;  // never destroyed: at process exit its thread would already be gone
-  return *ports;
-}
-
-// Ableton Live lists the MIDI ports before it loads this driver, and again some 4 s after a port appears, but not if it
-// appears while Live is still loading. So the port waits until the host's window has answered promptly for this long.
-constexpr int kIdleMs = 8000, kIdleStepMs = 250;
-
-void OpenMidiWhenIdle(HWND window) {
-  for (int idle = 0; idle < kIdleMs;) {
-    if (WaitForSingleObject(g_midi_stop, kIdleStepMs) == WAIT_OBJECT_0) return;
-    DWORD_PTR ignored = 0;
-    const bool answers = !IsWindow(window) || SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 100, &ignored);
-    idle = answers ? idle + kIdleStepMs : 0;
-  }
-  std::string error;
-  if (Midi().Open(&error)) {
-    Log("MIDI ports ready, listed after %d ms", Midi().listed_after_ms());
-  } else {
-    Log("no MIDI ports: %s", error.c_str());
-  }
-}
-
-void AddMidiUser(HWND window) {
-  std::lock_guard hold(g_midi_lock);
-  if (g_midi_users++) return;
-  g_midi_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  g_midi_opener = std::thread([window] { OpenMidiWhenIdle(window); });
-}
-
-void RemoveMidiUser() {
-  std::lock_guard hold(g_midi_lock);
-  if (--g_midi_users) return;
-  SetEvent(g_midi_stop);
-  g_midi_opener.join();
-  CloseHandle(g_midi_stop);
-  Midi().Close();
 }
 
 }  // namespace
@@ -106,7 +58,6 @@ Driver::Driver() { ModuleAddRef(); }
 Driver::~Driver() {
   disposeBuffers();
   if (initialized_) {
-    RemoveMidiUser();
     Log("driver released");
   }
   ModuleRelease();
@@ -142,7 +93,6 @@ ASIOBool Driver::init(void* sys_handle) {
   initialized_ = true;
   error_.clear();
   Log("init");
-  AddMidiUser(window_);
   return ASIOTrue;
 }
 
@@ -183,7 +133,7 @@ ASIOError Driver::stop() {
 
 ASIOError Driver::getChannels(long* inputs, long* outputs) {
   if (!initialized_) return ASE_NotPresent;
-  if (inputs) *inputs = kInputs;
+  if (inputs) *inputs = kChannels;
   if (outputs) *outputs = kChannels;
   return ASE_OK;
 }
@@ -198,10 +148,10 @@ ASIOError Driver::getLatencies(long* input, long* output) {
 
 ASIOError Driver::getBufferSize(long* min_size, long* max_size, long* preferred, long* granularity) {
   if (!initialized_) return ASE_NotPresent;
-  if (min_size) *min_size = kMinFrames;
+  if (min_size) *min_size = kSharedBlock;
   if (max_size) *max_size = kMaxFrames;
   if (preferred) *preferred = PreferredFrames();
-  if (granularity) *granularity = kGranularity;
+  if (granularity) *granularity = kSharedBlock;
   return ASE_OK;
 }
 
@@ -221,28 +171,15 @@ ASIOError Driver::setSampleRate(ASIOSampleRate rate) { return canSampleRate(rate
 
 ASIOError Driver::getClockSources(ASIOClockSource* clocks, long* count) {
   if (!clocks || !count || *count < 1) return ASE_InvalidParameter;
-  const long sources = std::min(*count, 2L);
-  for (long i = 0; i < sources; ++i) {
-    clocks[i] = {};
-    clocks[i].index = i;
-    clocks[i].associatedChannel = i ? kChannels : -1;
-    clocks[i].associatedGroup = i ? 0 : -1;
-    clocks[i].isCurrentSource = i == static_cast<long>(SavedClock()) ? ASIOTrue : ASIOFalse;
-    strcpy_s(clocks[i].name, i ? "S/PDIF" : "Internal");
-  }
-  *count = sources;
+  clocks[0] = {};
+  clocks[0].associatedChannel = clocks[0].associatedGroup = -1;
+  clocks[0].isCurrentSource = ASIOTrue;
+  strcpy_s(clocks[0].name, "Internal");
+  *count = 1;
   return ASE_OK;
 }
 
-ASIOError Driver::setClockSource(long reference) {
-  if (reference < 0 || reference > 1) return ASE_InvalidParameter;
-  const Clock clock = static_cast<Clock>(reference);
-  if (clock == SavedClock()) return ASE_OK;
-  if (!SaveClock(clock)) return ASE_HWMalfunction;
-  Log("clock source set to %s", clock == Clock::kSpdif ? "S/PDIF" : "internal");
-  if (callbacks_) Tell(kAsioResetRequest);  // it takes effect when the buffers are created again
-  return ASE_OK;
-}
+ASIOError Driver::setClockSource(long reference) { return reference ? ASE_InvalidParameter : ASE_OK; }
 
 ASIOError Driver::getSamplePosition(ASIOSamples* position, ASIOTimeStamp* timestamp) {
   if (!started_) return ASE_SPNotAdvancing;
@@ -255,15 +192,11 @@ ASIOError Driver::getChannelInfo(ASIOChannelInfo* info) {
   if (!initialized_) return ASE_NotPresent;
   if (!info || info->channel < 0) return ASE_InvalidParameter;
   const bool input = info->isInput != ASIOFalse;
-  if (info->channel >= (input ? kInputs : kChannels)) return ASE_InvalidParameter;
+  if (info->channel >= (input ? kChannels : kChannels)) return ASE_InvalidParameter;
   info->isActive = (input ? inputs_ : outputs_)[info->channel][0] ? ASIOTrue : ASIOFalse;
   info->channelGroup = 0;
   info->type = ASIOSTInt24LSB;
-  if (input && info->channel >= kChannels) {
-    snprintf(info->name, sizeof info->name, "S/PDIF %c", info->channel == kChannels ? 'L' : 'R');
-  } else {
-    snprintf(info->name, sizeof info->name, "%s %ld", input ? "Input" : "Output", info->channel + 1);
-  }
+  snprintf(info->name, sizeof info->name, "%s %ld", input ? "Input" : "Output", info->channel + 1);
   return ASE_OK;
 }
 
@@ -271,16 +204,16 @@ ASIOError Driver::createBuffers(ASIOBufferInfo* infos, long count, long frames, 
   if (!initialized_) return ASE_NotPresent;
   if (callbacks_) disposeBuffers();
   if (!infos || !callbacks || count < 1) return ASE_InvalidMode;
-  if (!BufferAllowed(frames)) {
+  if (!LinkFramesAllowed(frames)) {
     char text[124];
-    snprintf(text, sizeof text, "Buffer size %ld isn't supported: pick %d to %d in steps of %d.", frames, kMinFrames,
-             kMaxFrames, kGranularity);
+    snprintf(text, sizeof text, "Buffer size %ld isn't supported: pick %d to %d in steps of %d.", frames, kSharedBlock,
+             kMaxFrames, kSharedBlock);
     error_ = text;
     Log("createBuffers: %s", text);
     return ASE_InvalidMode;
   }
   for (long i = 0; i < count; ++i) {
-    if (infos[i].channelNum < 0 || infos[i].channelNum >= (infos[i].isInput ? kInputs : kChannels)) return ASE_InvalidMode;
+    if (infos[i].channelNum < 0 || infos[i].channelNum >= (infos[i].isInput ? kChannels : kChannels)) return ASE_InvalidMode;
   }
 
   const size_t half = static_cast<size_t>(frames) * kSampleBytes;
@@ -298,7 +231,7 @@ ASIOError Driver::createBuffers(ASIOBufferInfo* infos, long count, long frames, 
   callbacks_ = callbacks;
   frames_ = frames;
   time_info_ = HostSupports(kAsioSupportsTimeInfo) && callbacks->asioMessage(kAsioSupportsTimeInfo, 0, nullptr, nullptr) == 1;
-  if (!engine_.Open(frames, inputs_[kChannels][0] || inputs_[kChannels + 1][0], &Midi(), this, &error_)) {
+  if (!engine_.Open(frames, this, &error_)) {
     disposeBuffers();
     return ASE_HWMalfunction;
   }
@@ -321,14 +254,7 @@ ASIOError Driver::disposeBuffers() {
 }
 
 ASIOError Driver::controlPanel() {
-  wchar_t text[1536], choice[512];
-  const bool follow = SavedClock() == Clock::kSpdif;
-  swprintf_s(choice,
-             follow ? L"S/PDIF input: ON. The Mbox 2 follows the clock of the device connected to it, which must run at "
-                      L"48 kHz.\n\nTurn the S/PDIF input off and use the Mbox 2's own clock?"
-                    : L"S/PDIF input: OFF (inputs 3 and 4 are silent). The Mbox 2 uses its own clock.\n\nTurn the S/PDIF "
-                      L"input on? The Mbox 2 then follows the clock of the device connected to it, which must run at "
-                      L"48 kHz. Don't connect the Mbox 2's S/PDIF out to its own S/PDIF in.");
+  wchar_t text[1024];
   if (callbacks_) {
     const Engine::Stats s = engine_.stats();
     const int in = engine_.input_latency(frames_), out = engine_.output_latency(frames_);
@@ -336,16 +262,14 @@ ASIOError Driver::controlPanel() {
                L"Buffer: %ld samples (%.1f ms) at 48 kHz. Pick the size in your DAW's audio settings.\n"
                L"Latency: input %d, output %d samples (%.1f ms round trip, estimated).\n\n"
                L"Since start: %llu buffers. Output ran dry %llu times, %llu input packets lost.\n\n"
-               L"Log: %%LOCALAPPDATA%%\\%s\\driver.log\n\n%s",
+               L"Log: %%LOCALAPPDATA%%\\%s\\driver.log",
                frames_, frames_ * 1000.0 / kRate, in, out, (in + out) * 1000.0 / kRate, s.callbacks, s.late_periods,
-               s.capture_gaps, kLogFolder, choice);
+               s.capture_gaps, kLogFolder);
   } else {
-    swprintf_s(text, L"Buffer sizes: %d to %d samples in steps of %d, at 48 kHz.\n\nLog: %%LOCALAPPDATA%%\\%s\\driver.log\n\n%s",
-               kMinFrames, kMaxFrames, kGranularity, kLogFolder, choice);
+    swprintf_s(text, L"Buffer sizes: %d to %d samples in steps of %d, at 48 kHz.\n\nLog: %%LOCALAPPDATA%%\\%s\\driver.log",
+               kSharedBlock, kMaxFrames, kSharedBlock, kLogFolder);
   }
-  if (MessageBoxW(window_, text, kRegistryName, MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION) == IDYES) {
-    return setClockSource(static_cast<long>(follow ? Clock::kInternal : Clock::kSpdif));
-  }
+  MessageBoxW(window_, text, kRegistryName, MB_OK | MB_ICONINFORMATION);
   return ASE_OK;
 }
 
@@ -369,13 +293,12 @@ bool Driver::HostSupports(long selector) const {
          callbacks_->asioMessage(kAsioSelectorSupported, selector, nullptr, nullptr) == 1;
 }
 
-void Driver::Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t position, int64_t time_ns) {
+void Driver::Process(const uint8_t* input, const uint8_t*, uint8_t* output, int frames, int64_t position, int64_t time_ns) {
   const int half = half_;
-  for (int c = 0; c < kInputs; ++c) {
+  for (int c = 0; c < kChannels; ++c) {
     auto* in = static_cast<uint8_t*>(inputs_[c][half]);
-    const uint8_t* source = c < kChannels ? input : spdif;
-    if (!in || !source) continue;  // no source: the buffer keeps the silence it was created with
-    const uint8_t* src = source + static_cast<size_t>(c % kChannels) * kSampleBytes;
+    if (!in) continue;
+    const uint8_t* src = input + static_cast<size_t>(c) * kSampleBytes;
     for (int f = 0; f < frames; ++f, src += kFrameBytes) memcpy(in + static_cast<size_t>(f) * kSampleBytes, src, kSampleBytes);
   }
 

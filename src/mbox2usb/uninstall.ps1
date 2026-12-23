@@ -15,6 +15,7 @@ param([switch]$Elevated)  # Internal: the elevated half.
 $ErrorActionPreference = 'Stop'
 $installDir = Join-Path $env:ProgramFiles 'Mbox2Usb'
 $target = Join-Path $installDir 'mbox2usbw.exe'
+$asio = Join-Path $installDir 'mbox2fullasio.dll'
 $usbipd = Join-Path $env:ProgramFiles 'usbipd-win\usbipd.exe'
 $usbip = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
 $taskName = 'Mbox 2 Open Driver'
@@ -56,6 +57,7 @@ try {
         }
     }
     Write-Host 'Stopped; it no longer starts at sign-in.'
+    if (Test-Path $asio) { Start-Process regsvr32 -ArgumentList '/s', '/u', "`"$asio`"" -Wait }
     if (Test-Path $usbipd) {
         & $usbipd unbind --hardware-id 0dba:3000
         if ($LASTEXITCODE) { Write-Host 'The Mbox 2 was not given back. With it plugged in, run as administrator: usbipd unbind --hardware-id 0dba:3000' -ForegroundColor Yellow }
@@ -63,7 +65,7 @@ try {
     }
     foreach ($folder in $installDir, (Join-Path $env:LOCALAPPDATA 'Mbox2Usb')) {
         for ($i = 0; Test-Path $folder; ++$i) {
-            try { Remove-Item $folder -Recurse -Force } catch { if ($i -ge 5) { throw }; Start-Sleep 1 }
+            try { Remove-Item $folder -Recurse -Force } catch { if ($i -ge 5) { throw "$folder is in use. Close your music programs and run this again." }; Start-Sleep 1 }
         }
     }
     if (Test-Path $usbip) { Remove-Helper 'vadimgrn.usbip-win2' 'usbip-win2' $usbip (Test-UsbipInUse) }

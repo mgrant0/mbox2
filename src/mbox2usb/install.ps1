@@ -11,6 +11,7 @@
     3. Copies mbox2usbw.exe to C:\Program Files\Mbox2Usb and starts it at every sign-in, without administrator rights
        (Task Scheduler, "Mbox 2 Open Driver"). A second task, "Mbox 2 Open Driver startup", runs for a moment when Windows
        starts: Windows loads the USB driver too early then, and this starts it again. That one has system rights.
+    4. Registers mbox2fullasio.dll, the ASIO driver "Mbox 2" for low delay in music programs (64-bit).
     Nothing is written to the Mbox 2: its firmware stays as it is.
 
 .EXAMPLE
@@ -25,6 +26,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $installDir = Join-Path $env:ProgramFiles 'Mbox2Usb'
 $target = Join-Path $installDir 'mbox2usbw.exe'
+$asio = Join-Path $installDir 'mbox2fullasio.dll'
 $usbip = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
 $usbipd = Join-Path $env:ProgramFiles 'usbipd-win\usbipd.exe'
 $taskName = 'Mbox 2 Open Driver'
@@ -37,6 +39,7 @@ if (-not $Elevated) {
         Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $program) { throw 'mbox2usbw.exe not found. Unpack the whole download, or build it first (see src\mbox2full\CMakeLists.txt).' }
     $program = (Resolve-Path $program).Path
+    if (-not (Test-Path (Join-Path (Split-Path $program) 'mbox2fullasio.dll'))) { throw 'mbox2fullasio.dll is missing next to mbox2usbw.exe.' }
     Write-Host 'Asking Windows for administrator rights...'
     try { $process = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
         '-File', "`"$PSCommandPath`"", '-Elevated', "`"$program`"" }
@@ -95,6 +98,11 @@ try {
         try { Copy-Item $Elevated $target -Force; break } catch { if ($i -ge 5) { throw }; Start-Sleep 1 }
     }
     Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $installDir -Force
+    # A music program may have the old ASIO driver loaded: then it can be renamed, but not overwritten.
+    Get-ChildItem $installDir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+    if (Test-Path $asio) { Move-Item $asio "$asio.$(Get-Random).old" }
+    Copy-Item (Join-Path (Split-Path $Elevated) 'mbox2fullasio.dll') $asio
+    if ((Start-Process regsvr32 -ArgumentList '/s', "`"$asio`"" -Wait -PassThru).ExitCode) { throw 'Windows did not accept the ASIO driver.' }
     Register-ScheduledTask -TaskName $repairName -Action (New-ScheduledTaskAction -Execute $target -Argument '--repair') `
         -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount) `
         -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -Priority 4) `
@@ -120,7 +128,8 @@ try {
     if (-not $sound) { throw "The program is installed, but Windows doesn't show the Mbox 2 yet. Its log: %LOCALAPPDATA%\Mbox2Usb\driver.log" }
     Write-Host "`nDone. Windows now has:" -ForegroundColor Green
     $sound | ForEach-Object { Write-Host "  $($_.FriendlyName)" }
-    Write-Host "Choose it in Windows' sound settings or in your music program. It connects by itself from now on."
+    Write-Host "Choose it in Windows' sound settings. In a music program, choose the ASIO driver `"Mbox 2`" for low delay."
+    Write-Host 'It connects by itself from now on.'
     Write-Host 'This window closes by itself.'
     Start-Sleep 6
 } catch {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "asio/log.h"
 #include "usbmidi.h"
 
 namespace mbox2usb {
@@ -10,15 +11,18 @@ namespace {
 constexpr int kFrames = mbox2::asio::kMinFrames;  // per turn; the computer's transfers are the real buffer
 constexpr size_t kRoom = 96;  // MIDI bytes waiting (about 30 ms at MIDI's speed) before the computer has to wait
 static_assert(kFrameBytes == mbox2::asio::kFrameBytes);
+static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio::kSharedFrameBytes);
 }  // namespace
 
 bool Bridge::Start(std::string* error) {
   if (!engine_.Open(kFrames, false, this, this, error)) return false;
+  if (!share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames))) mbox2::asio::Log("no memory to share with the ASIO driver");
   engine_.Start();
   return true;
 }
 
 void Bridge::Stop() {
+  share_.Stop();
   engine_.Stop();
   engine_.Close();
 }
@@ -26,9 +30,14 @@ void Bridge::Stop() {
 void Bridge::Process(const uint8_t* input, const uint8_t*, uint8_t* output, int frames, int64_t, int64_t) {
   server_->Push(input, frames);
   server_->Pull(output, frames);
+  const auto s = engine_.stats();
+  share_.Turn(input, output, s.late_periods, s.capture_gaps);
 }
 
-void Bridge::DeviceLost() { lost_ = true; }
+void Bridge::DeviceLost() {
+  lost_ = true;
+  share_.Stop();
+}
 
 void Bridge::Attach(bool attached) {
   bool release = false;

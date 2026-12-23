@@ -13,15 +13,15 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR} ${REPO}/src ${REPO}/third_party/
 add_compile_definitions(UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-add_library(mbox2fullasio SHARED ${REPO}/src/asio/dll.cpp ${REPO}/src/asio/log.cpp ${REPO}/src/mbox2probe/usb.cpp
-  asio/driver.cpp asio/engine.cpp asio/midi_ports.cpp mbox2fullasio.def)
+add_library(mbox2fullasio SHARED ${REPO}/src/asio/dll.cpp ${REPO}/src/asio/log.cpp
+  asio/driver.cpp asio/link.cpp mbox2fullasio.def)
 target_compile_definitions(mbox2fullasio PRIVATE WIN32_LEAN_AND_MEAN)
-target_link_libraries(mbox2fullasio PRIVATE ole32 avrt winmm shell32 advapi32 user32 setupapi cfgmgr32)
+target_link_libraries(mbox2fullasio PRIVATE ole32 avrt winmm shell32 advapi32 user32)
 
 # The virtual USB device (src/mbox2usb, see docs/mbox2-full/HANDOFF.md), on the same engine.
 set(USB ${REPO}/src/mbox2usb)
-add_library(mbox2usbparts OBJECT ${USB}/main.cpp ${USB}/auto.cpp ${USB}/server.cpp ${USB}/bridge.cpp asio/engine.cpp ${REPO}/src/asio/log.cpp ${REPO}/src/mbox2probe/usb.cpp)
-target_compile_definitions(mbox2usbparts PRIVATE WIN32_LEAN_AND_MEAN MBOX2_FOLDER=L"Mbox2Usb")
+add_library(mbox2usbparts OBJECT ${USB}/main.cpp ${USB}/auto.cpp ${USB}/server.cpp ${USB}/bridge.cpp ${USB}/share.cpp asio/engine.cpp ${REPO}/src/asio/log.cpp ${REPO}/src/mbox2probe/usb.cpp)
+target_compile_definitions(mbox2usbparts PRIVATE WIN32_LEAN_AND_MEAN)
 add_executable(mbox2usb)
 add_executable(mbox2usbw WIN32)  # the installed one: the same without a console window
 target_link_options(mbox2usbw PRIVATE /ENTRY:mainCRTStartup)
@@ -31,6 +31,9 @@ endforeach()
 
 add_executable(asiotest ${REPO}/src/asio/asiotest.cpp)
 target_link_libraries(asiotest PRIVATE ole32)
+
+add_executable(sharetest ${USB}/sharetest.cpp ${USB}/share.cpp asio/link.cpp ${REPO}/src/asio/log.cpp)
+target_link_libraries(sharetest PRIVATE avrt winmm shell32 advapi32 ole32)
 
 add_executable(miditest miditest.cpp asio/midi_ports.cpp)
 target_link_libraries(miditest PRIVATE winmm)
