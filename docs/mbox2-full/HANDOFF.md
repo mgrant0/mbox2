@@ -188,6 +188,8 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - `notes.py` plays the reface CS over USB and checks asiotest's recording: all 8 notes on both inputs at 64 and 256.
     `sharewatch.py` watches a running session from outside and tells which side is late.
   - Losing the Mbox 2 makes the driver ask the host for a reset. Untried: hours of use, uninstall.ps1 with the driver.
+- USB ID: 1209:DB02 requested on 2026-12-23, https://github.com/pidcodes/pidcodes.github.com/pull/1487. Use it only once that is merged:
+  `device.h`, `auto.cpp` (VirtualPresent) and `linuxtest.py`. Windows then makes new sound device entries.
 - Before a release: a USB ID of our own (1209:0003 is a pid.codes test ID; theirs are free for open source), GPL-3 like
   the Mini project whose code is reused, .gitignore entries, an install script (winget: dorssel.usbipd-win, usbip-win2).
 - Firmware is the fallback only; the owner has no spare unit.
