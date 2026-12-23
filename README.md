@@ -24,6 +24,8 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 
 **[What it has been tested with](docs/mbox2-full/TESTED.md)** lists the versions known to work. Please add yours.
 
+**[ChatGPT/Codex's independent review](CODEX-ANALYSIS.md)** of the design and the code, from 23 December 2026.
+
 ## How to install it
 **Read [the guide](docs/mbox2-full/INSTALL.md) first**: what you need, the risks, and how to uninstall.
 

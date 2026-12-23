@@ -5,6 +5,7 @@
 !/.gitattributes
 !/.github/
 !/README.md
+!/CODEX-ANALYSIS.md
 !/LICENSE
 !/src/
 !/regress/
