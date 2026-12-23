@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md']  # so the build that README.md links to stays the newest
   pull_request:
   workflow_dispatch:
 permissions:
