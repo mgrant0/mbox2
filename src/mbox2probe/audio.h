@@ -68,13 +68,14 @@ class Tone {
 };
 
 // Sample frames per 1 ms from a 3-byte feedback packet (USB 1.x: 10.14 fixed point), or 0 if it is more than 1% off
-// 48: the first value or two after a start are wrong (49.5 seen).
+// 48 and 44.1: the first value or two after a start are wrong (49.5 seen).
 inline double Feedback(const uint8_t* p, bool* big_endian) {
   const double little = (p[0] | p[1] << 8 | p[2] << 16) / 16384.0;
   const double big = (p[2] | p[1] << 8 | p[0] << 16) / 16384.0;
+  const auto plausible = [](double v) { return (v > 47.52 && v < 48.48) || (v > 43.66 && v < 44.54); };
   *big_endian = false;
-  if (little > 47.52 && little < 48.48) return little;
-  if (big > 47.52 && big < 48.48) {
+  if (plausible(little)) return little;
+  if (plausible(big)) {
     *big_endian = true;
     return big;
   }

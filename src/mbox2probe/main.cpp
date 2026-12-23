@@ -37,6 +37,7 @@ struct Options {
   std::vector<std::pair<int, int>> rates;     // endpoint, Hz: sent in order once the alternates are selected
   bool order_test = false;
   bool send = false;
+  int start_rate = 48000;
   std::string folder = ".";
 };
 
@@ -60,6 +61,7 @@ const char* kUsage =
     "  --out-alt 2|3  --in-alt 2|3    alternate settings to try\n"
     "  --alts 42,53         alternate per interface: 4 on alternate 2, 5 on alternate 3\n"
     "  --rates 86:0,03:48000    sample-rate requests after selecting (Hz 0: follow S/PDIF, on the first Mbox)\n"
+    "  --start-rate 44100   sample rate in the startup sequence, before selecting\n"
     "  --folder PATH        where the WAV files go\n";
 
 bool Info() {
@@ -83,9 +85,9 @@ bool Info() {
   return false;
 }
 
-bool Start(Device* device) {
+bool Start(Device* device, int hz) {
   std::string error;
-  if (StartMbox2(device, [](const std::string& line) { std::printf("%s\n", line.c_str()); }, &error)) return true;
+  if (StartMbox2(device, [](const std::string& line) { std::printf("%s\n", line.c_str()); }, &error, hz)) return true;
   std::printf("%s\n", error.c_str());
   return false;
 }
@@ -119,6 +121,7 @@ class Session {
       Stream* out = Add(number, static_cast<uint8_t>(number + 1));
       out->tone = std::make_unique<Tone>(options_.hz, options_.level, options_.left, options_.right,
                                          static_cast<int64_t>(options_.seconds * kRate));
+      out->pacer.Set(options_.start_rate / 1000.0);
       Stream* feedback = Add(number, static_cast<uint8_t>(0x80 | (number + 1)));
       feedback->is_feedback = true;
       feedback->feeds = out;
@@ -162,6 +165,7 @@ class Session {
       } else if (s.tone) {
         std::printf(", sent at %.4f frames/ms\n", s.pacer.rate());
       } else {
+        if (s.packets > s.empty) std::printf(", %.3f frames/ms", static_cast<double>(s.raw.size()) / kFrameBytes / static_cast<double>(s.packets - s.empty));
         std::printf(", %lld empty, sizes", static_cast<long long>(s.empty));
         for (auto& size : s.sizes) std::printf(" %dx%lld", size.first, static_cast<long long>(size.second));
         std::printf("\n");
@@ -560,10 +564,13 @@ bool Parse(int argc, char** argv, Options* o) {
         ok = *end == ':' && (endpoint == 0x03 || endpoint == 0x04 || endpoint == 0x85 || endpoint == 0x86);
         if (!ok) break;
         const long hz = std::strtol(end + 1, &end, 10);
-        ok = (hz == 0 || hz == 48000) && (!*end || *end == ',');
+        ok = (hz == 0 || hz == 44100 || hz == 48000) && (!*end || *end == ',');
         o->rates.emplace_back(static_cast<int>(endpoint), static_cast<int>(hz));
         at = *end ? end + 1 : end;
       }
+    } else if (name == "--start-rate") {
+      ok = value == "44100" || value == "48000";
+      o->start_rate = value == "44100" ? 44100 : 48000;
     } else if (name == "--send") {
       o->send = value == "1";
     } else if (name == "--folder") {
@@ -608,7 +615,7 @@ int main(int argc, char** argv) {
     Info();
     return 1;
   }
-  if (!Start(&device)) return 1;
+  if (!Start(&device, options.start_rate)) return 1;
   if (command == "midi") return Midi(&device, options);
   if (!plays && !records) return 0;
   if (options.order_test) {

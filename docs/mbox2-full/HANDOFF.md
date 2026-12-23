@@ -34,7 +34,12 @@
     disturbed too. So a loop can't show clean S/PDIF input; the last sample held at each loss matched the test tone.
   - The driver has S/PDIF in as inputs 3 and 4, off by default: ClockSource in HKCU (0 own, 1 S/PDIF), the driver's
     panel, or ASIO setClockSource. IF4 now runs on alternate 3 by default; the latency was measured on 2, not since.
-  - Untested: S/PDIF in from a real 48 kHz source.
+  - Untested: S/PDIF in from a real source.
+- 44.1 kHz works on this unit (2026-12-23, `mbox2probe both --in 4 --alts 43 --start-rate 44100 --rates 03:44100,85:44100`, own clock):
+  44.098 frames/ms in, feedback 44.097, no errors, noise as at 48 kHz; asking at startup or after selecting both do it, and it goes back
+  to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). The programs are still 48 kHz only.
+  Plan: the music program's ASIO rate decides the Mbox 2's; Windows' virtual device stays at 48 kHz and is converted (160:147, same
+  clock) meanwhile. Rate changes are sent by engine Open() so far, never while streaming.
 - MIDI (IF6), built and tested on the sockets 2026-12-22, not yet tried in Ableton:
   - Format as in Linux ("Midiman"): groups of 3 data bytes + count; in 81 (interrupt), out 02 (bulk), one port each
     way. The device accepts output on 02. Bulk IN 82 refuses reads; Linux ignores it too.
@@ -150,7 +155,7 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - Live 12, 2026-12-23, with that smaller reserve, at 256: plays along with a video, and records and plays back the reface CS. In 18.5
     minutes 97 dropouts, all because Live was late (longest turn 14.9 ms, a buffer lasts 5.3), none in the last 7 minutes or
     so. Cause unknown; the log now lists when they happen, with the longest turn. With the new version the owner says it
-    works well: 1 minute at 256, then set to 64 in the menu (Live switched by itself), no dropouts so far.
+    works well: 1 minute at 256, 1.5 at 64 (picked in the menu; Live switched by itself), 4.5 at 256: no dropouts but one as Live closed.
   - The control panel (Live: Hardware Setup) is a menu of buffer sizes; picking one asks the host for a reset.
   - `notes.py` plays the reface CS over USB and checks asiotest's recording: all 8 notes on both inputs at 64 and 256.
     `sharewatch.py` watches a running session from outside and tells which side is late.
