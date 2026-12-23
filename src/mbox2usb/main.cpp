@@ -5,7 +5,7 @@
 //   mbox2usb [--port 3241] [--stats] [--high-speed] [--loopback [--record FILE] [--ppm N]]
 // --loopback leaves the Mbox 2 alone, to test the USB side: MIDI goes straight back, and playback is taken by a clock that
 // is N parts per million fast and written to FILE (raw, stereo, 24-bit little-endian). The computer records a count
-// from that clock: up on the left, its complement on the right.
+// from that clock: up on the left, its complement on the right, and the other way round from S/PDIF.
 // The ASIO driver gets at the Mbox 2 through this program too (share.h), so everything works at the same time.
 #include <atomic>
 #include <chrono>
@@ -37,15 +37,16 @@ void Print(const std::string& line) {
 // Stands in for the Mbox 2's clock: 1 ms of audio at a time.
 void FakeClock(mbox2usb::Server* server, std::FILE* file, double ppm) {
   using namespace std::chrono;
-  std::vector<uint8_t> block(mbox2usb::kFramesPerMs * mbox2usb::kFrameBytes);
+  std::vector<uint8_t> block(mbox2usb::kFramesPerMs * mbox2usb::kFrameBytes), spdif(block.size());
   uint32_t count = 0;
   const auto start = steady_clock::now();
   for (int64_t n = 1; !g_stop; ++n) {
     std::this_thread::sleep_until(start + duration_cast<steady_clock::duration>(duration<double>(static_cast<double>(n) / 1000 / (1 + ppm / 1e6))));
     for (size_t i = 0; i < block.size(); i += mbox2usb::kFrameBytes, ++count) {
       for (size_t b = 0; b < 3; ++b) block[i + b] = static_cast<uint8_t>(count >> 8 * b), block[i + 3 + b] = static_cast<uint8_t>(~count >> 8 * b);
+      for (size_t b = 0; b < 3; ++b) spdif[i + b] = block[i + 3 + b], spdif[i + 3 + b] = block[i + b];
     }
-    server->Push(block.data(), mbox2usb::kFramesPerMs);
+    server->Push(block.data(), spdif.data(), mbox2usb::kFramesPerMs);
     server->Pull(block.data(), mbox2usb::kFramesPerMs);
     if (file) std::fwrite(block.data(), 1, block.size(), file);
   }
@@ -146,7 +147,7 @@ int main(int argc, char** argv) {
     }
     playing = s.playing;
     frames = s.frames;
-    const auto r = server.record_stats();
+    const auto r = server.record_stats(mbox2usb::Server::kLine);
     if (r.recording != recording || (show && r.recording))
       Print(std::string(r.recording ? "recording" : "recording stopped") + ": " + std::to_string(r.frames - recorded) + " frames, " + std::to_string(r.gaps) + " gaps so far");
     recording = r.recording;

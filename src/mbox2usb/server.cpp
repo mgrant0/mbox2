@@ -88,7 +88,7 @@ void PutDevice(std::vector<uint8_t>* out, bool high_speed) {
   Put16(out, kVendor);
   Put16(out, kProduct);
   Put16(out, kRelease);
-  for (int b : {0, 0, 0, 0, 1, 4}) out->push_back(static_cast<uint8_t>(b));  // class, subclass, protocol, configuration, 1 of them, 4 interfaces
+  for (int b : {0, 0, 0, 0, 1, 5}) out->push_back(static_cast<uint8_t>(b));  // class, subclass, protocol, configuration, 1 of them, 5 interfaces
 }
 
 // How much audio goes into a recording packet: 1 ms, whatever room it has beyond that.
@@ -214,7 +214,8 @@ void Server::Attached(std::intptr_t s) {
   {
     std::lock_guard lock(mutex_);
     socket_ = s;
-    configuration_ = play_alternate_ = record_alternate_ = 0;
+    configuration_ = play_alternate_ = 0;
+    for (Record& record : records_) record.alternate = 0;
   }
   log_("plugged in");
   uint8_t h[kHeader];
@@ -240,11 +241,13 @@ void Server::Attached(std::intptr_t s) {
         removed = true;
         break;
       }
-      for (auto it = recordings_.begin(); it != recordings_.end() && !removed; ++it) {
-        if (it->sequence != target) continue;
-        recordings_.erase(it);
-        removed = true;
-        break;
+      for (Record& record : records_) {
+        for (auto it = record.transfers.begin(); it != record.transfers.end() && !removed; ++it) {
+          if (it->sequence != target) continue;
+          record.transfers.erase(it);
+          removed = true;
+          break;
+        }
       }
       std::vector<uint8_t> reply;
       Put32(&reply, kUnlinkReply);
@@ -273,14 +276,15 @@ void Server::Attached(std::intptr_t s) {
 
     if (!in && endpoint == kPlayEndpoint && count) {
       Play(sequence, length, data, std::move(descriptors));
-    } else if (in && endpoint == (kRecordEndpoint & 0xF) && count) {
+    } else if (in && (endpoint == (kRecordEndpoint & 0xF) || endpoint == (kSpdifEndpoint & 0xF)) && count) {
+      Record& record = records_[endpoint == (kSpdifEndpoint & 0xF) ? kSpdif : kLine];
       Recording r{sequence, std::move(descriptors), 0};
       for (size_t i = 0; i < r.packets.size(); i += 16) r.bytes += PacketAudio(&r.packets[i]);
       std::lock_guard lock(mutex_);
-      recordings_.push_back(std::move(r));
-      record_.recording = true;
-      losing_ = false;
-      DeliverRecording();
+      record.transfers.push_back(std::move(r));
+      record.stats.recording = true;
+      record.losing = false;
+      DeliverRecording(&record);
     } else if (count) {
       log_("isochronous transfer to the wrong endpoint; unplugged");
       break;
@@ -318,16 +322,19 @@ void Server::Attached(std::intptr_t s) {
   playback_.clear();
   queued_ = 0;
   started_ = ran_dry_ = false;
-  play_alternate_ = record_alternate_ = 0;
-  recordings_.clear();
-  recorded_.clear();
-  record_.recording = losing_ = false;
+  play_alternate_ = 0;
+  for (Record& record : records_) {
+    record.alternate = 0;
+    record.transfers.clear();
+    record.Reset();
+  }
   log_("unplugged");
 }
 
 bool Server::Control(const uint8_t setup[8], std::vector<uint8_t>* reply) {
   const uint8_t type = setup[0], request = setup[1], low = setup[2], high = setup[3];
   if ((type & 0x60) != 0) return false;  // no class or vendor requests
+  Record* const record = setup[4] == kRecordInterface ? &records_[kLine] : setup[4] == kSpdifInterface ? &records_[kSpdif] : nullptr;
   switch (request) {
     case 0:  // get status: bus powered, nothing halted
       reply->assign(2, 0);
@@ -349,15 +356,14 @@ bool Server::Control(const uint8_t setup[8], std::vector<uint8_t>* reply) {
       configuration_ = low;
       return true;
     case 10:  // get interface
-      reply->assign(1, setup[4] == kPlayInterface ? play_alternate_ : setup[4] == kRecordInterface ? record_alternate_ : uint8_t{0});
+      reply->assign(1, setup[4] == kPlayInterface ? play_alternate_ : record ? record->alternate : uint8_t{0});
       return true;
     case 11:  // set interface
-      if (setup[4] != kPlayInterface && setup[4] != kRecordInterface) return low == 0;
+      if (setup[4] != kPlayInterface && !record) return low == 0;
       if (low > 1) return false;
-      if (setup[4] == kRecordInterface) {
-        record_alternate_ = low;
-        recorded_.clear();
-        record_.recording = losing_ = false;
+      if (record) {
+        record->alternate = low;
+        record->Reset();
         return true;
       }
       play_alternate_ = low;
@@ -472,22 +478,28 @@ void Server::Pull(uint8_t* out, int frames) {
   clock_ += frames;
 }
 
-void Server::Push(const uint8_t* in, int frames) {
-  const size_t size = static_cast<size_t>(frames) * kFrameBytes;
+void Server::Push(const uint8_t* line, const uint8_t* spdif, int frames) {
   std::lock_guard lock(mutex_);
-  if (!record_.recording) return;
-  recorded_.insert(recorded_.end(), in, in + size);
-  DeliverRecording();
-  if (recordings_.empty() && recorded_.size() > kMaxRecorded) {
-    if (!losing_) ++record_.gaps;
-    losing_ = true;
-    recorded_.erase(recorded_.begin(), recorded_.end() - static_cast<std::ptrdiff_t>(kMaxRecorded));
+  PushTo(&records_[kLine], line, frames);
+  PushTo(&records_[kSpdif], spdif, frames);
+}
+
+void Server::PushTo(Record* record, const uint8_t* in, int frames) {
+  if (!record->stats.recording) return;
+  const size_t size = static_cast<size_t>(frames) * kFrameBytes;
+  if (in) record->audio.insert(record->audio.end(), in, in + size);
+  else record->audio.insert(record->audio.end(), size, uint8_t{0});
+  DeliverRecording(record);
+  if (record->transfers.empty() && record->audio.size() > kMaxRecorded) {
+    if (!record->losing) ++record->stats.gaps;
+    record->losing = true;
+    record->audio.erase(record->audio.begin(), record->audio.end() - static_cast<std::ptrdiff_t>(kMaxRecorded));
   }
 }
 
-void Server::DeliverRecording() {
-  while (!recordings_.empty() && recorded_.size() >= recordings_.front().bytes) {
-    const Recording& r = recordings_.front();
+void Server::DeliverRecording(Record* record) {
+  while (!record->transfers.empty() && record->audio.size() >= record->transfers.front().bytes) {
+    const Recording& r = record->transfers.front();
     std::vector<uint8_t> reply;
     reply.reserve(kHeader + r.bytes + r.packets.size());
     Put32(&reply, kSubmitReply);
@@ -497,23 +509,23 @@ void Server::DeliverRecording() {
     Put32(&reply, static_cast<uint32_t>(clock_ / kFramesPerMs));  // start frame
     Put32(&reply, static_cast<uint32_t>(r.packets.size() / 16));
     reply.resize(kHeader);
-    const auto end = recorded_.begin() + static_cast<std::ptrdiff_t>(r.bytes);
-    reply.insert(reply.end(), recorded_.begin(), end);  // the packets' audio without the room between them
-    recorded_.erase(recorded_.begin(), end);
+    const auto end = record->audio.begin() + static_cast<std::ptrdiff_t>(r.bytes);
+    reply.insert(reply.end(), record->audio.begin(), end);  // the packets' audio without the room between them
+    record->audio.erase(record->audio.begin(), end);
     for (size_t i = 0; i < r.packets.size(); i += 16) {
       reply.insert(reply.end(), &r.packets[i], &r.packets[i] + 8);  // offset, length
       Put32(&reply, static_cast<uint32_t>(PacketAudio(&r.packets[i])));
       Put32(&reply, 0);
     }
-    record_.frames += r.bytes / kFrameBytes;
+    record->stats.frames += r.bytes / kFrameBytes;
     if (socket_ != -1) WriteAll(socket_, reply);
-    recordings_.pop_front();
+    record->transfers.pop_front();
   }
 }
 
-Server::RecordStats Server::record_stats() {
+Server::RecordStats Server::record_stats(Input input) {
   std::lock_guard lock(mutex_);
-  return record_;
+  return records_[input].stats;
 }
 
 Server::PlayStats Server::play_stats() {

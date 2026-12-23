@@ -3,6 +3,7 @@
 #include <timeapi.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 
 #include "asio/log.h"
@@ -13,6 +14,7 @@ namespace {
 constexpr int kFrames = mbox2::asio::kMinFrames;  // per turn; the computer's transfers are the real buffer
 constexpr DWORD kRateLook = 250;
 constexpr ULONGLONG kRateBack = 2000;  // ms; music programs often close the driver just to open it again
+constexpr int kOtherRateLooks = 8;     // before following a 44.1 or 48 kHz device on S/PDIF to its rate
 constexpr size_t kRoom = 96;  // MIDI bytes waiting (about 30 ms at MIDI's speed) before the computer has to wait
 static_assert(kFrameBytes == mbox2::asio::kFrameBytes);
 static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio::kSharedFrameBytes);
@@ -41,14 +43,19 @@ void Bridge::Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output
     int count = to_windows_->Ready();
     converted_.resize(static_cast<size_t>(count) * kFrameBytes);
     to_windows_->Take(converted_.data(), count);
-    server_->Push(converted_.data(), count);
+    if (spdif) {
+      spdif_to_windows_->Put(spdif, frames);  // as much as above, so as much is ready
+      converted_spdif_.resize(converted_.size());
+      spdif_to_windows_->Take(converted_spdif_.data(), count);
+    }
+    server_->Push(converted_.data(), spdif ? converted_spdif_.data() : nullptr, count);
     count = from_windows_->Missing(frames);
     converted_.resize(static_cast<size_t>(count) * kFrameBytes);
     server_->Pull(converted_.data(), count);
     from_windows_->Put(converted_.data(), count);
     from_windows_->Take(output, frames);
   } else {
-    server_->Push(input, frames);
+    server_->Push(input, spdif, frames);
     server_->Pull(output, frames);
   }
   const auto s = engine_.stats();
@@ -56,15 +63,33 @@ void Bridge::Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output
 }
 
 void Bridge::WatchMode() {
-  ULONGLONG idle_since = GetTickCount64();
+  ULONGLONG asio_seen = 0, record_seen = 0;  // 0: long ago
   while (!quit_) {
     const int wanted = share_.Wanted(kRateLook);
     const ULONGLONG now = GetTickCount64();
-    if (wanted) idle_since = now;
+    if (wanted) asio_seen = now;
+    if (server_->record_stats(Server::kSpdif).recording) record_seen = now;
     if (quit_ || lost_) continue;
-    if (wanted && wanted != mode_) ChangeMode(wanted);
-    else if (!wanted && mode_ != mbox2::asio::kRate && now - idle_since > kRateBack) ChangeMode(mbox2::asio::kRate);
+    const auto recently = [now](ULONGLONG seen) { return seen && now - seen <= kRateBack; };
+    int mode = wanted;
+    if (!mode && recently(asio_seen)) continue;
+    if (!mode) mode = recently(record_seen) ? RecordMode() : mbox2::asio::kRate;
+    if (mode != mode_) ChangeMode(mode);
   }
+}
+
+// S/PDIF on. The device connected there sets the rate; Windows' audio is only converted if we know about it.
+int Bridge::RecordMode() {
+  using namespace mbox2::asio;
+  if (!ModeSpdif(mode_)) {
+    other_rate_ = 0;
+    return SharedMode(kRate, true);
+  }
+  const int hz = ModeRate(mode_), other = hz == kRate ? kOtherRate : kRate;
+  other_rate_ = std::abs(engine_.stats().measured_rate - other) < other / 100 ? other_rate_ + 1 : 0;
+  if (other_rate_ < kOtherRateLooks) return mode_;
+  other_rate_ = 0;
+  return SharedMode(other, true);
 }
 
 void Bridge::ChangeMode(int mode) {
@@ -81,16 +106,18 @@ void Bridge::ChangeMode(int mode) {
     for (DWORD n = 0; !done; Sleep(1)) {
       for (; n < timeGetTime() - start; ++n) {
         std::fill(block.begin(), block.end(), uint8_t{0});
-        server_->Push(block.data(), kFramesPerMs);
+        server_->Push(block.data(), nullptr, kFramesPerMs);
         server_->Pull(block.data(), kFramesPerMs);
       }
     }
   });
   if (hz == mbox2::asio::kRate) {
     to_windows_.reset();
+    spdif_to_windows_.reset();
     from_windows_.reset();
   } else {
     to_windows_.emplace(hz, mbox2::asio::kRate);
+    spdif_to_windows_.emplace(hz, mbox2::asio::kRate);
     from_windows_.emplace(mbox2::asio::kRate, hz);
   }
   mode_ = mode;

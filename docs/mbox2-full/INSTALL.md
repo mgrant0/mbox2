@@ -3,7 +3,7 @@
 Makes a full-size Digidesign Mbox 2 a standard Windows sound and MIDI device, for any program. Experimental.
 
 **What works:** the main outputs, line/mic/instrument inputs 1 and 2, and both MIDI sockets, at 24-bit, 48 kHz (44.1 too in ASIO programs).
-**Untested:** S/PDIF input, as inputs 3 and 4 of the ASIO driver. Switch it on in the driver's menu (Hardware Setup in Live).
+**Built, but not tested with a real device:** [S/PDIF input](#recording-from-spdif).
 **What doesn't work yet:** ASIO in 32-bit programs. The Mbox 2 can't do more than 48 kHz.
 
 **In a music program** (Ableton Live and so on), choose the ASIO driver "Mbox 2" and 44.1 or 48 kHz. Windows sound and MIDI keep working
@@ -28,6 +28,15 @@ PCs. **Nobody has tried the ARM one with a Mbox 2 yet.**
 4. In Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**.
 
 It starts when you sign in, and reconnects after unplugging or sleep.
+
+## Recording from S/PDIF
+- **In a Windows program:** record from **SPDIF Interface (Mbox 2)**. The input switches on when a program starts recording from it, and
+  off about two seconds after it stops.
+- **In an ASIO program:** inputs 3 and 4. Switch them on in the driver's menu (Hardware Setup in Live). While an ASIO program is open, this
+  setting also decides for Windows; if it is off, Windows records silence from S/PDIF.
+
+While the input is on, the whole Mbox 2 follows the clock of the device connected to it, so all sound stops for a moment when it switches
+on or off. Set that device to 44.1 or 48 kHz. Don't connect the Mbox 2's own S/PDIF output to its input: that gives loud noise.
 
 ## If it doesn't work
 - **It stopped after moving the Mbox 2 to another USB socket:** Windows ties the driver to the socket. Run the installer again.

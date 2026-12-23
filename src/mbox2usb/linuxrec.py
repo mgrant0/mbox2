@@ -9,13 +9,13 @@ def check(name, ok, note=''):
     global fails; fails += not ok; print(('ok    ' if ok else 'FAIL  ') + name, note, flush=True)
 def run(*x): return subprocess.run(x, capture_output=True, text=True)
 def pattern(first, n): return b''.join((i & 0xFFFFFF).to_bytes(3, 'little') + (~i & 0xFFFFFF).to_bytes(3, 'little') for i in range(first, first + n))
-def stream(card, record, latency_us):
-    h = C.c_void_p(); r = a.snd_pcm_open(C.byref(h), f'hw:{card},0'.encode(), int(record), 0)
+def stream(card, record, latency_us, device=0):
+    h = C.c_void_p(); r = a.snd_pcm_open(C.byref(h), f'hw:{card},{device}'.encode(), int(record), 0)
     if r >= 0: r = a.snd_pcm_set_params(h, a.snd_pcm_format_value(b'S24_3LE'), 3, 2, RATE, 0, latency_us)
     if r < 0: raise OSError(a.snd_strerror(r).decode())
     return h
-def capture(card, seconds, latency_us):
-    h = stream(card, True, latency_us); n = int(RATE * seconds); buf = C.create_string_buffer(480 * 6); parts = []; at = xruns = 0; why = ''; a.snd_pcm_start(h); t = time.time()  # small reads don't start it
+def capture(card, seconds, latency_us, device=0):
+    h = stream(card, True, latency_us, device); n = int(RATE * seconds); buf = C.create_string_buffer(480 * 6); parts = []; at = xruns = 0; why = ''; a.snd_pcm_start(h); t = time.time()  # small reads don't start it
     while at < n and xruns < 20:
         r = a.snd_pcm_readi(h, buf, 480)
         if r < 0: xruns += 1; why = a.snd_strerror(int(r)).decode(); a.snd_pcm_prepare(h); a.snd_pcm_start(h); continue
@@ -43,6 +43,12 @@ for ppm in (0, 2000, -2000):
             first = int.from_bytes(got[:3], 'little'); n = len(got) // 6; same = got == pattern(first, n)
             check(f'{sec} s, {lat // 1000} ms buffer{", while playing" if both else ""}: {n} frames without a gap', same and not xruns and n >= RATE * sec, f'{xruns} overruns, {n / took:.0f} frames/s {why}')
             time.sleep(.2)
+        both = {}; threads = [threading.Thread(target=lambda d=d: both.update({d: capture(card, 3, 40000, d)})) for d in (0, 1)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        for d in (0, 1):   # S/PDIF has left and right swapped
+            got, xruns, took, why = both[d]; x = got if not d else b''.join(got[i + 3:i + 6] + got[i:i + 3] for i in range(0, len(got), 6))
+            check(f'both inputs at once: {("line", "S/PDIF")[d]}', x == pattern(int.from_bytes(x[:3], 'little'), len(x) // 6) and not xruns, f'{len(x) // 6} frames, {xruns} overruns {why}')
         port = [l.split()[1].rstrip(':') for l in run(USBIP, 'port').stdout.splitlines() if l.startswith('Port')]
         for p in port[-1:]: run(USBIP, 'detach', '-p', p)
         time.sleep(.5)

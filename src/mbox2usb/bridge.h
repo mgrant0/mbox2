@@ -31,6 +31,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
 
  private:
   void WatchMode();
+  int RecordMode();
   void ChangeMode(int mode);
   void Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t position, int64_t time_ns) override;
   void DeviceLost() override;
@@ -43,9 +44,11 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   mbox2::asio::Engine engine_;
   std::atomic<bool> lost_{false}, quit_{false};
   std::thread watcher_;
-  int mode_ = mbox2::asio::kRate;  // shared.h; anything else only while an ASIO driver asks for it
-  std::optional<Resampler> to_windows_, from_windows_;  // only at 44.1 kHz
-  std::vector<uint8_t> converted_;
+  // shared.h. What an ASIO driver asks for; without one, S/PDIF is on while the computer records from it, and 48 kHz otherwise.
+  int mode_ = mbox2::asio::kRate;
+  int other_rate_ = 0;  // looks in a row at which the device on S/PDIF ran at the other rate
+  std::optional<Resampler> to_windows_, spdif_to_windows_, from_windows_;  // only at 44.1 kHz
+  std::vector<uint8_t> converted_, converted_spdif_;
   std::mutex mutex_;
   std::deque<uint8_t> to_mbox_;  // MIDI bytes
   bool attached_ = false, computer_waits_ = false;

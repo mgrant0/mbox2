@@ -39,14 +39,16 @@ class Server {
     bool playing = false;
   };
   PlayStats play_stats();
-  // Recorded audio, in the format of Pull() and on the same clock; dropped while the computer isn't recording.
-  void Push(const uint8_t* in, int frames);
+  // Recorded audio of the line and the S/PDIF input, in the format of Pull() and on the same clock; dropped while the computer
+  // isn't recording it. `spdif` may be null: silence.
+  void Push(const uint8_t* line, const uint8_t* spdif, int frames);
+  enum Input { kLine, kSpdif, kInputCount };
   struct RecordStats {
     uint64_t frames = 0;  // handed to the computer
     uint64_t gaps = 0;    // times audio was lost because the computer didn't fetch it
     bool recording = false;
   };
-  RecordStats record_stats();
+  RecordStats record_stats(Input input);
   bool attached() const { return attached_; }
 
  private:
@@ -66,6 +68,17 @@ class Server {
     std::vector<uint8_t> packets;  // the packet descriptors as received
     size_t bytes;                  // of audio needed to finish it
   };
+  struct Record {  // one of the inputs
+    uint8_t alternate = 0;
+    std::deque<Recording> transfers;  // waiting for audio
+    std::deque<uint8_t> audio;        // waiting for a transfer or for the rest of one
+    bool losing = false;              // the computer isn't fetching; one gap until it does again
+    RecordStats stats;
+    void Reset() {
+      audio.clear();
+      stats.recording = losing = false;
+    }
+  };
   struct Client {
     std::intptr_t socket;
     std::thread thread;
@@ -79,7 +92,8 @@ class Server {
   // With mutex_ held.
   void Reply(uint32_t sequence, int32_t status, uint32_t actual, const uint8_t* data, size_t size);
   void Deliver();
-  void DeliverRecording();
+  void PushTo(Record* record, const uint8_t* in, int frames);
+  void DeliverRecording(Record* record);
 
   bool high_speed_ = false;
   std::intptr_t listener_ = -1;
@@ -102,11 +116,7 @@ class Server {
   int waited_ = 0;          // frames of silence since the first transfer
   int64_t clock_ = 0;       // frames pulled altogether
   PlayStats play_;
-  uint8_t record_alternate_ = 0;
-  std::deque<Recording> recordings_;  // transfers waiting for audio
-  std::deque<uint8_t> recorded_;      // audio waiting for a transfer or for the rest of one
-  bool losing_ = false;               // the computer isn't fetching; one gap until it does again
-  RecordStats record_;
+  Record records_[kInputCount];
 };
 
 }  // namespace mbox2usb

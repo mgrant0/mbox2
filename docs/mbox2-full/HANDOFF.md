@@ -121,7 +121,12 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     up to -7 dBFS on 1 and 0 dBFS on 2 (clipped once, gain too high). Nobody has listened to a recording yet.
   - Windows numbers the name ("Speakers (2- Mbox 2)") when the ID changes between versions, because it remembers the earlier device.
     Removing those entries (`pnputil /remove-device`, endpoints first) made it "Speakers (Mbox 2)" again; a fixed ID avoids it.
-  - Not included: S/PDIF in, clock choice.
+  - S/PDIF in is a second recording device since 2026-12-23 (interface 4, endpoint 84, "SPDIF Interface (Mbox 2)"). `Bridge::WatchMode`
+    switches the Mbox 2 to S/PDIF while the computer records from it, unless an ASIO driver is connected: then that decides, and Windows
+    gets silence if it is off there. If the source measures as the other rate (within 1%) for 2 s, the Mbox 2 is set to that rate and
+    Windows' audio converted. UNTESTED: a real source, and that change of rate. Checked: `linuxrec.py` at both speeds; `winrec count` on
+    both devices at once, bit for bit; real Mbox 2 with the loop cable: on and off by itself, ASIO at 44.1 with and without S/PDIF
+    meanwhile, no breaks. Adding the interface made Windows create a new "Speakers (Mbox 2)" entry once; the default moved along.
 - Automatic mode, 2026-12-22 (`auto.*`, `mbox2usb --auto`, `--stop`; installed as `mbox2usbw.exe`, the same without a window): Windows'
   notice of a new USB device (CM_Register_Notification) starts it, a look every 15 s is the backup. It attaches with usbip.exe,
   and detaches its own port when the Mbox 2 is gone, on --stop and before sleep. Retries after a failure: 5 s, doubling up to 60 s.

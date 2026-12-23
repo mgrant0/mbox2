@@ -1,6 +1,7 @@
 // Test recorder for the virtual Mbox 2 on Windows, through WASAPI.
 //   winrec count SEC    exclusive mode, 24-bit: checks the count of mbox2usb --loopback, frame by frame
 //   winrec level SEC    shared mode: peak and rms of both inputs
+// with `spdif` at the end from the S/PDIF input
 #include <windows.h>
 #include <audioclient.h>
 #include <avrt.h>
@@ -20,7 +21,7 @@ using Microsoft::WRL::ComPtr;
 
 int main(int argc, char** argv) {
   if (argc < 3) return 2;
-  const bool count_mode = !std::strcmp(argv[1], "count");
+  const bool count_mode = !std::strcmp(argv[1], "count"), spdif = argc > 3 && !std::strcmp(argv[3], "spdif");
   CHECK(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
   ComPtr<IMMDeviceEnumerator> all;
   ComPtr<IMMDeviceCollection> list;
@@ -35,7 +36,7 @@ int main(int argc, char** argv) {
     PROPVARIANT name;
     PropVariantInit(&name);
     if (FAILED(list->Item(i, &d)) || FAILED(d->OpenPropertyStore(STGM_READ, &store)) || FAILED(store->GetValue(PKEY_Device_FriendlyName, &name))) continue;
-    if (name.vt == VT_LPWSTR && std::wcsstr(name.pwszVal, L"Mbox 2)")) {
+    if (name.vt == VT_LPWSTR && std::wcsstr(name.pwszVal, L"Mbox 2)") && !std::wcsncmp(name.pwszVal, L"Line", 4) == !spdif) {
       device = d;
       std::printf("recording from: %ls\n", name.pwszVal);
     }
@@ -91,8 +92,8 @@ int main(int argc, char** argv) {
       if (at && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)) ++breaks;
       for (UINT32 i = 0; i < frames; ++i, ++at) {
         if (count_mode) {
-          const BYTE* p = data + i * 6;
-          const uint32_t v = p[0] | p[1] << 8 | p[2] << 16, w = p[3] | p[4] << 8 | p[5] << 16;
+          const BYTE *p = data + i * 6 + (spdif ? 3 : 0), *q = data + i * 6 + (spdif ? 0 : 3);
+          const uint32_t v = p[0] | p[1] << 8 | p[2] << 16, w = q[0] | q[1] << 8 | q[2] << 16;
           if (w != (~v & 0xFFFFFF) || (at && v != expected)) {
             if (!wrong++) std::printf("first difference at frame %lld: %06X %06X, expected %06X\n", static_cast<long long>(at), v, w, expected);
           }

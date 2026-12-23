@@ -13,11 +13,11 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
 | Low delay in music programs (ASIO, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
 | S/PDIF output | Works, same sound as the main outputs |
-| S/PDIF input, in ASIO programs | Built, but not tested with a real device yet |
+| S/PDIF input, in Windows and in ASIO programs | Built, but not tested with a real device yet |
 
 ## Not supported yet
-- [ ] S/PDIF input as a recording device in Windows; it is only in the ASIO driver, as inputs 3 and 4
-- [ ] 44.1 kHz for Windows' own sound device; it always runs at 48 kHz and is converted when an ASIO program uses 44.1
+- [ ] Switching the Mbox 2 to 44.1 kHz from Windows' sound settings. For now, Windows always uses it at 48 kHz and converts 44.1 kHz
+  audio; only ASIO programs can switch it to 44.1 kHz.
 - [ ] ASIO in 32-bit programs
 - [ ] More than one ASIO program at a time
 

@@ -148,7 +148,7 @@ bool Session(const AutoOptions& options) {
       const ULONGLONG start = GetTickCount64();
       for (ULONGLONG n = 0; !clock_stop; Sleep(1)) {
         for (; n < GetTickCount64() - start; ++n) {
-          server.Push(block.data(), kFramesPerMs);
+          server.Push(block.data(), nullptr, kFramesPerMs);
           server.Pull(block.data(), kFramesPerMs);
           std::fill(block.begin(), block.end(), uint8_t{0});
         }
@@ -175,9 +175,9 @@ bool Session(const AutoOptions& options) {
       else if (options.drop_seconds && GetTickCount64() - start > options.drop_seconds * 1000ull) why = "test: the Mbox 2 is gone";
     }
     const auto play = server.play_stats();
-    const auto record = server.record_stats();
+    const auto record = server.record_stats(Server::kLine), spdif = server.record_stats(Server::kSpdif);
     Say(std::string("disconnecting: ") + why);
-    Log("played %llu frames, %llu gaps; recorded %llu frames, %llu gaps", play.frames, play.gaps, record.frames, record.gaps);
+    Log("played %llu frames, %llu gaps; recorded %llu frames, %llu gaps, from S/PDIF %llu and %llu", play.frames, play.gaps, record.frames, record.gaps, spdif.frames, spdif.gaps);
   } else {
     Say("waiting: usbip.exe: " + (text.empty() ? "error " + std::to_string(code) : text));
   }
