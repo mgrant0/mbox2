@@ -13,7 +13,7 @@ must all use the same sample rate: the first one decides.
 
 ## Before you start
 - **Only the full-size Mbox 2** (the one with MIDI and S/PDIF sockets), with Avid's own firmware. Not the Mini, Micro or Pro.
-- 64-bit Windows 11 (tested on 24H2, with an Intel or AMD processor). Nothing is written to the Mbox 2.
+- 64-bit Windows 11. See [what it has been tested with](TESTED.md). Nothing is written to the Mbox 2.
 - **Save your work first.** This uses two signed drivers from other open-source projects:
   [usbipd-win](https://github.com/dorssel/usbipd-win) and [usbip-win2](https://github.com/vadimgrn/usbip-win2). The second has
   had bugs that crash Windows. The installer picks the version and the program the mode that avoid the known ones, but a blue

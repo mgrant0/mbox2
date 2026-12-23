@@ -15,6 +15,7 @@ namespace mbox2::asio {
 namespace {
 
 std::mutex g_mutex;
+constexpr long kMaxLog = 2 << 20;  // bytes; then it becomes driver.old.log and a new one starts
 
 std::wstring LogPath() {
   PWSTR local = nullptr;
@@ -50,7 +51,9 @@ void Log(const char* format, ...) {
   if (!file) return;
   fprintf(file, "%04d-%02d-%02d %02d:%02d:%02d.%03d [%s %lu] %s\n", now.wYear, now.wMonth, now.wDay, now.wHour,
           now.wMinute, now.wSecond, now.wMilliseconds, exe_name, GetCurrentProcessId(), message);
+  const long size = ftell(file);
   fclose(file);
+  if (size > kMaxLog) MoveFileExW(path.c_str(), (path.substr(0, path.size() - 3) + L"old.log").c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
 }  // namespace mbox2::asio

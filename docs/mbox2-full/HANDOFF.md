@@ -127,6 +127,8 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     Windows' audio converted. UNTESTED: a real source, and that change of rate. Checked: `linuxrec.py` at both speeds; `winrec count` on
     both devices at once, bit for bit; real Mbox 2 with the loop cable: on and off by itself, ASIO at 44.1 with and without S/PDIF
     meanwhile, no breaks. Adding the interface made Windows create a new "Speakers (Mbox 2)" entry once; the default moved along.
+- Tests are in `regress/` since 2026-12-23 (all `.py` files named here); `regress/run.py` runs them, `regress/stress.py` is for hours.
+- driver.log becomes driver.old.log at 2 MB.
 - After an outside review, 2026-12-23:
   - Replies to the virtual USB port go out on a thread of their own (`Server::Write`). Before, a port that stopped reading stopped the
     Mbox 2's audio for good. Now the connection ends after 3 s without progress, and `--auto` connects again. `stalltest.py` checks it.

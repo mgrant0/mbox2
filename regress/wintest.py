@@ -26,7 +26,7 @@ heard = queue.Queue()
 def on_in(h, what, inst, a, b):
     if what == 0x3C3: heard.put((time.perf_counter(), a & 0xFFFFFF))   # MIM_DATA
 
-server = subprocess.Popen([os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mbox2usb.exe'), '--port', str(PORT)],
+server = subprocess.Popen([os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build-full', 'Release', 'mbox2usb.exe'), '--port', str(PORT)],
                           stdout=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
 lines = []; ready = threading.Event()
 def pump():

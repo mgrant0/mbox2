@@ -23,7 +23,7 @@ hi, ho = C.c_void_p(), C.c_void_p()
 if mm.midiInOpen(C.byref(hi), pick(TO, mm.midiInGetNumDevs, mm.midiInGetDevCapsW, InCaps), on_in, 0, 0x30000) or \
    mm.midiOutOpen(C.byref(ho), pick(FROM, mm.midiOutGetNumDevs, mm.midiOutGetDevCapsW, OutCaps), None, 0, 0): sys.exit('ports busy')
 mm.midiInStart(hi)
-host = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'build-full', 'Release', 'asiotest.exe')
+host = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build-full', 'Release', 'asiotest.exe')
 t = threading.Thread(target=lambda: (time.sleep(1), subprocess.run([host, '--registered', 'run', '1', '--clock', '0', '--rate', '44100', '--buffer', '256', '--signal', 'silence'], capture_output=True))); t.start()
 start = time.perf_counter(); sent = []; k = 0
 while time.perf_counter() - start < LONG:

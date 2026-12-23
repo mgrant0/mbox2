@@ -22,6 +22,8 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 - [ ] S/PDIF input, with a digital source connected
 - [ ] Windows on ARM
 
+**[What it has been tested with](docs/mbox2-full/TESTED.md)** lists the versions known to work. Please add yours.
+
 ## How to install it
 **Read [the guide](docs/mbox2-full/INSTALL.md) first**: what you need, the risks, and how to uninstall.
 
@@ -59,7 +61,8 @@ The `build-x86` lines make the ASIO driver for 32-bit programs. The last line st
 A small program talks to the Mbox 2 through VirtualBox's signed USB driver
 ([usbipd-win](https://github.com/dorssel/usbipd-win)) and exposes it to Windows as a standard USB audio and MIDI device through a
 signed virtual USB port ([usbip-win2](https://github.com/vadimgrn/usbip-win2)). Windows' own drivers do the rest. The code is in `src/mbox2usb`, on
-the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md).
+the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md),
+and the tests in [regress](regress/README.md).
 
 > **Got the Mbox 2 Mini?** Use the original project,
 > [ItsMeATaco/mbox2-mini-open-firmware](https://github.com/ItsMeATaco/mbox2-mini-open-firmware). This repository started from it
