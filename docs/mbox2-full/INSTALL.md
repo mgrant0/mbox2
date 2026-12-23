@@ -4,6 +4,7 @@ Makes a full-size Digidesign Mbox 2 a standard Windows sound and MIDI device, fo
 
 **What works:** the main outputs, line/mic/instrument inputs 1 and 2, and both MIDI sockets, at 24-bit, 44.1 or 48 kHz.
 **Built, but not tested with a real device:** [S/PDIF input](#recording-from-spdif).
+**Tested only with test programs, not real music programs:** the 32-bit ASIO driver, and several ASIO programs at a time.
 **Limits:** the Mbox 2 can't do more than 48 kHz.
 
 **In a music program** (Ableton Live and so on), choose the ASIO driver "Mbox 2" and 44.1 or 48 kHz. Windows sound and MIDI keep working
@@ -30,10 +31,15 @@ PCs. **Nobody has tried the ARM one with a Mbox 2 yet.**
 
 It starts when you sign in, and reconnects after unplugging or sleep.
 
+**To update:** close your music programs and run the newer installer. You don't have to uninstall the old version first.
+
 ## 44.1 or 48 kHz
-Pick the rate in Windows' sound settings, for **Speakers (Mbox 2)** and **Line (Mbox 2)** separately. Use the same for both if you can:
-the Mbox 2 has one clock, so when they differ, one is converted. ASIO programs and a device on the S/PDIF input decide the rate before
-Windows does; Windows' sound is then converted, and keeps working.
+- **In Windows:** open Settings > System > Sound, click **Speakers (Mbox 2)** and choose the rate under **Format**. Do the same for
+  **Line (Mbox 2)**. Use the same rate for both if you can: the Mbox 2 has one clock, so when they differ, one is converted.
+- **In an ASIO program:** choose the rate in the program's own audio settings.
+
+ASIO programs come first, then a device on the S/PDIF input, then Windows. If Windows' rate is a different one, its sound is converted and
+keeps working. Sound that is already playing pauses for a moment when the Mbox 2 changes its rate.
 
 ## Recording from S/PDIF
 - **In a Windows program:** record from **SPDIF Interface (Mbox 2)**. The input switches on when a program starts recording from it, and
