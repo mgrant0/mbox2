@@ -43,8 +43,8 @@
     (`resampletest`: errors 104 dB or more below the tone); during a change it gets silence, and MIDI sent then is lost.
   - Real Mbox 2: 7 s each at 256 and 64 with Windows playing and recording, no dropouts; all 8 reface notes at the right pitch; 1000 MIDI
     notes each way at 44.1; 12 changes in 10 s; a killed host. Windows' streams reported no break in any of it.
-  - Round trip at 44.1: 13.4 ms at 64, 22.1 at 256, calculated from the 48 kHz measurement. Windows' sound at 44.1 not judged by ear, and
-    44.1 not tried in Live.
+  - Round trip at 44.1: 13.4 ms at 64, 22.1 at 256, calculated from the 48 kHz measurement. Live 12 (2026-12-23): the owner played,
+    recorded and switched 48, 44.1, 48 with a video running; its pitch was normal.
 - MIDI (IF6), built and tested on the sockets 2026-12-22, not yet tried in Ableton:
   - Format as in Linux ("Midiman"): groups of 3 data bytes + count; in 81 (interrupt), out 02 (bulk), one port each
     way. The device accepts output on 02. Bulk IN 82 refuses reads; Linux ignores it too.
