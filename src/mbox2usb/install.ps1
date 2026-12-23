@@ -24,6 +24,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'  # its bars make the window flash
 $installDir = Join-Path $env:ProgramFiles 'Mbox2Usb'
 $target = Join-Path $installDir 'mbox2usbw.exe'
 $asio = Join-Path $installDir 'mbox2fullasio.dll'

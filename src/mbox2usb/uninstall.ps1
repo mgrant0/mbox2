@@ -13,6 +13,7 @@
 param([switch]$Elevated)  # Internal: the elevated half.
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'  # its bars make the window flash
 $installDir = Join-Path $env:ProgramFiles 'Mbox2Usb'
 $target = Join-Path $installDir 'mbox2usbw.exe'
 $asio = Join-Path $installDir 'mbox2fullasio.dll'
@@ -27,6 +28,8 @@ if (-not $Elevated) {
         '-File', "`"$PSCommandPath`"", '-Elevated' }
     catch { Write-Host 'Windows did not get your permission, so nothing was changed.' -ForegroundColor Yellow; exit 1 }
     if ($process.ExitCode) { Write-Host 'Uninstalling was not finished.' -ForegroundColor Red; exit 1 }
+    # The ASIO driver's settings. Here, as the elevated half may run as another user.
+    Remove-Item 'HKCU:\Software\Mbox2Usb' -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host 'Uninstalled.' -ForegroundColor Green
     exit 0
 }
