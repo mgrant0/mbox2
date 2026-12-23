@@ -12,20 +12,31 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | MIDI in and out | Works |
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
 | Low delay in music programs (ASIO, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
-| Windows on ARM | GitHub builds an installer; not tested with a Mbox 2 |
 | S/PDIF output | Works, same sound as the main outputs |
 | S/PDIF input, in ASIO programs | Built, but not tested with a real device yet |
+
+## Not supported yet
+- [ ] S/PDIF input as a recording device in Windows; it is only in the ASIO driver, as inputs 3 and 4
+- [ ] 44.1 kHz for Windows' own sound device; it always runs at 48 kHz and is converted when an ASIO program uses 44.1
+- [ ] ASIO in 32-bit programs
+- [ ] More than one ASIO program at a time
+
+Built, but still to be tried with the real equipment:
+- [ ] S/PDIF input, with a digital source connected
+- [ ] Windows on ARM
 
 ## How to install it
 **Read [the guide](docs/mbox2-full/INSTALL.md) first**: what you need, the risks, and how to uninstall.
 
 ### With the ready-made installer
-There is no official release yet, only test builds that GitHub makes after every change:
+There is no official release yet, only test builds, which GitHub makes for both Intel/AMD and ARM PCs. This is the newest one, from 23 December 2026:
+
 1. Sign in to GitHub; it doesn't give these files to visitors.
-2. Open the [list of builds](https://github.com/mgrant0/mbox2/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess) and click the
-   newest one.
-3. Under **Artifacts**, download the installer: `x64` in its name is for Intel and AMD, `arm64` for ARM PCs. Ignore `armtest`.
+2. Open **[the newest test build](https://github.com/mgrant0/mbox2/actions/runs/51217878497)** and scroll down to **Artifacts**.
+3. Click the file that ends in **`x64.exe`** for an Intel or AMD PC, or in **`arm64.exe`** for an ARM PC.
 4. Run it.
+
+GitHub deletes test builds after about three months. If the files are gone, build it yourself.
 
 The installer isn't signed yet, so your browser or Windows may warn about it or block it. If you'd rather not trust it, build it
 yourself.
