@@ -149,7 +149,8 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     10 sharetest runs; now in 0 of 10.
   - Live 12, 2026-12-23, with that smaller reserve, at 256: plays along with a video, and records and plays back the reface CS. In 18.5
     minutes 97 dropouts, all because Live was late (longest turn 14.9 ms, a buffer lasts 5.3), none in the last 7 minutes or
-    so. Cause unknown; the log now lists when they happen, with the longest turn. New version not tried in Live yet.
+    so. Cause unknown; the log now lists when they happen, with the longest turn. With the new version the owner says it
+    works well: 1 minute at 256, then set to 64 in the menu (Live switched by itself), no dropouts so far.
   - The control panel (Live: Hardware Setup) is a menu of buffer sizes; picking one asks the host for a reset.
   - `notes.py` plays the reface CS over USB and checks asiotest's recording: all 8 notes on both inputs at 64 and 256.
     `sharewatch.py` watches a running session from outside and tells which side is late.
