@@ -24,6 +24,7 @@ class Link {
   Link& operator=(const Link&) = delete;
 
   bool Find(std::string* error);  // whether the program runs and has the Mbox 2
+  int OtherRate();  // the rate other music programs use the Mbox 2 at, which then can't change; 0: none
   // Has the program change the Mbox 2's rate and clock if needed, which takes about half a second.
   bool Open(int frames, int hz, bool spdif, StreamClient* client, std::string* error);
   void Start();
@@ -37,7 +38,9 @@ class Link {
   StreamStats stats() const;
 
  private:
+  bool Attach();
   bool Map(std::string* error);
+  bool Claim(int mode, std::string* error);
   void Unmap();
   void Run();
   void Turn();
@@ -45,6 +48,7 @@ class Link {
   void LogDropouts();
 
   Shared* shared_ = nullptr;
+  SharedClient* mine_ = nullptr;  // null: not connected
   HANDLE memory_ = nullptr, tick_ = nullptr, request_ = nullptr, claim_ = nullptr;
   StreamClient* client_ = nullptr;
   int frames_ = 0;

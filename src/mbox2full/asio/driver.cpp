@@ -109,6 +109,7 @@ ASIOBool Driver::init(void* sys_handle) {
   }
   initialized_ = true;
   error_.clear();
+  if (const int other = engine_.OtherRate()) rate_ = other;
   Log("init");
   return ASIOTrue;
 }
@@ -174,7 +175,12 @@ ASIOError Driver::getBufferSize(long* min_size, long* max_size, long* preferred,
 
 ASIOError Driver::canSampleRate(ASIOSampleRate rate) {
   if (!initialized_) return ASE_NotPresent;
-  return RateAllowed(rate) ? ASE_OK : ASE_NoClock;
+  if (!RateAllowed(rate)) return ASE_NoClock;
+  // The Mbox 2 has one clock for all.
+  const int other = engine_.OtherRate();
+  if (!other || rate == other) return ASE_OK;
+  error_ = std::string("Another music program uses the Mbox 2 at ") + (other == kRate ? "48" : "44.1") + " kHz.";
+  return ASE_NoClock;
 }
 
 ASIOError Driver::getSampleRate(ASIOSampleRate* rate) {
@@ -311,7 +317,7 @@ ASIOError Driver::controlPanel() {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   constexpr UINT_PTR kSpdifItem = 1;
   const bool spdif = SavedSpdif();
-  AppendMenuW(menu, MF_STRING | (spdif ? MF_CHECKED : 0), kSpdifItem, L"S/PDIF input (inputs 3 and 4). The Mbox 2 then follows that device's clock");
+  AppendMenuW(menu, MF_STRING | (spdif ? MF_CHECKED : 0), kSpdifItem, L"S/PDIF input (inputs 3 and 4), for all programs. The Mbox 2 then follows that device's clock");
   if (callbacks_) {
     wchar_t text[160];
     const StreamStats s = engine_.stats();
@@ -407,7 +413,7 @@ void Driver::Tell(long selector) {
 }
 
 void Driver::DeviceLost() {
-  error_ = "The Mbox was disconnected or taken over. Reset the driver in your DAW's audio settings.";
+  error_ = "The Mbox was disconnected, or another program changed its settings. Reset the driver in your DAW's audio settings.";
   Log("device lost; asking the host for a reset");
   Tell(kAsioResetRequest);
 }

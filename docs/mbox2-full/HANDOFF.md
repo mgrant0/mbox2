@@ -167,8 +167,14 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   in its default receive mode, fixed after that release. ALWAYS attach with `--receive-mode low-latency`, which its author
   confirms avoids it. Winget's other version, 0.9.7.8, has a memory corruption bug: don't use it.
 - ASIO driver "Mbox 2" (rewritten 2026-12-22; overrides the ASIO notes above): mbox2usb has the Mbox 2, and the driver swaps audio with it through
-  shared memory (`asio/shared.h`, `asio/link.*`, `src/mbox2usb/share.*`). 2 in / 2 out, 48 and 44.1 kHz, buffers 64-2048 in steps of 64, one ASIO
-  program at a time. Its output is mixed with Windows'.
+  shared memory (`asio/shared.h`, `asio/link.*`, `src/mbox2usb/share.*`). 2 in / 2 out, 48 and 44.1 kHz, buffers 64-2048 in steps of 64. Its output is
+  mixed with Windows'.
+  - Several programs since 2026-12-23: up to 8, each with a `SharedClient` (output ring, tick event, claim mutex). One rate for all: a
+    driver refuses another rate while others are connected (canSampleRate, and Link::Claim under a lock). S/PDIF on or off is one setting
+    for all: the program follows the driver that connected last, the others lose their session and ask their host for a reset.
+    Checked: `sharetest` (four at once, one stalling, one leaving, every sample right; `sharetest together` runs only that and the rules
+    above); real Mbox 2: three at 48 kHz with buffers 64, 128 and 256, 32- and 64-bit, one killed, Windows recording, no dropouts; two at
+    44.1. Untried: real music programs together, and whether hosts obey that reset request after another one changes S/PDIF.
   - 32-bit programs, 2026-12-23: the same driver built as Win32 (`build-x86`, installed as mbox2fullasio_x86.dll, registered in the 32-bit
     registry). The program stays 64-bit; `shared.h` asserts the common layout. Checked: `sharetest` as 32-bit, and 32-bit `asiotest` on the
     real Mbox 2 at 44.1/256, 48/64 and 44.1/64 without a dropout. Untried in a real 32-bit music program.

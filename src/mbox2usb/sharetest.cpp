@@ -1,14 +1,17 @@
 // Checks the way between the ASIO driver and the program without a Mbox 2: sharetest [FRAMES HOST_MS TIMES]
 // A clock stands in for the Mbox 2 and counts in the input. The "host" sends its input back, so every output sample must be the
 // input from exactly buffer + ahead frames before. Then with a slow host, a stalled one, Windows' audio mixed in, and a lost Mbox 2.
-// The real program can keep running.
+// Then several programs at once, and what happens when they want different things. The real program can keep running.
 #include <windows.h>
 #include <timeapi.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "asio/link.h"
@@ -32,7 +35,7 @@ struct Host final : StreamClient {
     if (position != expected) ++jumps;
     expected = position + frames;
     memcpy(output, input, static_cast<size_t>(frames) * kSharedFrameBytes);
-    for (int i = 0; i < frames; ++i) {  // S/PDIF belongs to the same frames
+    for (int i = 0; spdif && i < frames; ++i) {  // S/PDIF belongs to the same frames
       const int32_t n = Get(input + i * 6);
       if (Get(spdif + i * 6) != (n ^ 0x2AAAAA) || Get(spdif + i * 6 + 3) != (n ^ 0x155555)) ++wrong_spdif;
     }
@@ -103,12 +106,139 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
          last_wrong, stats.late_periods, stats.input_dropped, stats.max_process_us, host.lost ? "" : "; loss not noticed");
   return ok;
 }
+
+// Four programs with different buffers: the output must be the sum of what each sends, at each one's own delay. One of them stalls
+// for 200 ms after a second, another one leaves after two: the others must not notice.
+bool Together() {
+  constexpr int kHosts = 4, kFrames[kHosts] = {64, 256, 128, 1024}, kStalls = 2, kLeaves = 1;
+  mbox2usb::Share share;
+  Link links[kHosts];
+  Host hosts[kHosts];
+  std::string error;
+  bool ok = share.Start(0, 0, SharedMode(48000, true));
+  int delay[kHosts];
+  for (int h = 0; h < kHosts; ++h) {
+    if (!links[h].Open(kFrames[h], 48000, true, &hosts[h], &error)) {
+      printf("FAIL  program %d: %s\n", h, error.c_str());
+      return false;
+    }
+    delay[h] = links[h].input_latency(kFrames[h]) + links[h].output_latency(kFrames[h]);
+  }
+  hosts[kStalls].stall_at = 48000;
+  for (Link& link : links) link.Start();
+  uint8_t input[kTurnBytes], spdif[kTurnBytes], output[kTurnBytes];
+  int64_t right = 0, without = 0, wrong = 0, last_wrong = -1;
+  LARGE_INTEGER f, t0, now;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&t0);
+  std::thread leaver;
+  int64_t frame = 0;
+  for (int ms = 1; ms <= 3000; ++ms) {
+    do {
+      Sleep(0);
+      QueryPerformanceCounter(&now);
+    } while ((now.QuadPart - t0.QuadPart) * 1000 < ms * f.QuadPart);
+    if (ms == 2000) leaver = std::thread([&] { links[kLeaves].Close(); });
+    while (frame + kSharedBlock <= ms * 48) {
+      for (int i = 0; i < kSharedBlock; ++i) {
+        const int32_t n = static_cast<int32_t>(frame + i + 1);
+        Put(input + i * 6, n);
+        Put(input + i * 6 + 3, -n);
+        Put(spdif + i * 6, n ^ 0x2AAAAA);
+        Put(spdif + i * 6 + 3, n ^ 0x155555);
+      }
+      memset(output, 0, sizeof output);
+      share.Turn(input, spdif, output, 0, 0, 48000);
+      for (int i = 0; i < kSharedBlock; ++i) {
+        const int64_t at = frame + i;
+        const int32_t left = Get(output + i * 6), other = Get(output + i * 6 + 3);
+        int32_t sum = 0, part[kHosts];
+        for (int h = 0; h < kHosts; ++h) sum += part[h] = std::max(0, static_cast<int32_t>(at + 1 - delay[h]));
+        const bool may_stall = at >= 48000 && at < 48000 + 14400, may_leave = at >= 95000;
+        if (other != -left) ++wrong, last_wrong = at;
+        else if (left == sum) ++right;
+        else if ((may_stall && left == sum - part[kStalls]) || (may_leave && left == sum - part[kLeaves])) ++without;
+        else ++wrong, last_wrong = at;
+      }
+      frame += kSharedBlock;
+    }
+  }
+  leaver.join();
+  for (int h = 0; h < kHosts; ++h) {
+    if (h == kLeaves) continue;
+    const auto stats = links[h].stats();
+    if (h != kStalls && (stats.late_periods || stats.input_dropped || hosts[h].jumps)) ok = false;
+    if (hosts[h].wrong_spdif) ok = false;
+  }
+  ok = ok && !wrong && right > 80000 && without > 40000;
+  printf("%s  four programs at once: %lld right, %lld without the stalled or closed one, %lld wrong (last %lld)\n", ok ? "ok  " : "FAIL", right, without, wrong, last_wrong);
+  return ok;
+}
+
+// The program's side of a change of mode, as in bridge.cpp.
+bool Agree() {
+  bool all = true;
+  const auto check = [&all](const char* name, bool ok) {
+    printf("%s  %s\n", ok ? "ok  " : "FAIL", name);
+    all &= ok;
+  };
+  mbox2usb::Share share;
+  Link a, b, c;
+  Host ha, hb, hc;
+  std::string error;
+  int mode = SharedMode(48000, false);
+  share.Start(0, 0, mode);
+  std::atomic<bool> quit{false};
+  std::thread program([&] {
+    uint8_t none[kTurnBytes] = {}, out[kTurnBytes];
+    for (; !quit; Sleep(1)) {
+      if (const int wanted = share.Wanted(0); wanted && wanted != mode) {
+        share.Switching();
+        Sleep(50);
+        share.Start(0, 0, mode = wanted);
+      }
+      memset(out, 0, sizeof out);
+      share.Turn(none, none, out, 0, 0, 48000);
+    }
+  });
+  check("nobody: any rate", a.OtherRate() == 0);
+  check("the first program picks 44.1 kHz", a.Open(128, 44100, false, &ha, &error) && b.OtherRate() == 44100 && a.OtherRate() == 0);
+  a.Start();
+  check("another at 48 kHz is refused", !b.Open(64, 48000, false, &hb, &error) && error.find("44.1 kHz") != std::string::npos);
+  check("another at 44.1 kHz isn't", b.Open(64, 44100, false, &hb, &error));
+  b.Start();
+  Sleep(300);
+  check("and the first goes on", !ha.lost && a.stats().callbacks > 10 && b.stats().callbacks > 10);
+  check("one switches S/PDIF on", c.Open(64, 44100, true, &hc, &error));
+  for (int i = 0; i < 200 && !(ha.lost && hb.lost); ++i) Sleep(10);
+  check("the others are told", ha.lost && hb.lost && !hc.lost);
+  check("and connect again", (ha.lost = hb.lost = false, a.Open(128, 44100, true, &ha, &error)) && b.Open(64, 44100, true, &hb, &error));
+  Sleep(300);
+  check("without disturbing it", !ha.lost && !hb.lost && !hc.lost);
+  a.Close();
+  b.Close();
+  c.Close();
+  check("then 48 kHz is possible", a.Open(128, 48000, false, &ha, &error));
+  a.Close();
+  std::vector<std::unique_ptr<Link>> many;
+  for (int i = 0; i < kSharedClients; ++i) many.push_back(std::make_unique<Link>()), all &= many.back()->Open(64, 48000, false, &ha, &error);
+  check("eight at most", !a.Open(64, 48000, false, &hb, &error) && error.find("Too many") != std::string::npos);
+  many.clear();
+  quit = true;
+  program.join();
+  return all;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+  setvbuf(stdout, nullptr, _IONBF, 0);
   timeBeginPeriod(1);
   SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
   bool ok = true;
+  if (argc == 2) {  // `together`: only the programs together
+    ok = Together();
+    return Agree() && ok ? 0 : 1;
+  }
   if (argc == 4) {
     for (int i = 0; i < std::atoi(argv[3]); ++i) ok &= Case("as asked", std::atoi(argv[1]), std::atof(argv[2]), false, 0, false);
     return ok ? 0 : 1;
@@ -122,5 +252,7 @@ int main(int argc, char** argv) {
   ok &= Case("buffer 128 with Windows' audio", 128, 0, false, 12345, false);
   ok &= Case("buffer 128, host stalls 200 ms", 128, 0, true, 0, true);
   ok &= Case("buffer 64, host stalls 200 ms", 64, 0, true, 0, true);
+  ok &= Together();
+  ok &= Agree();
   return ok ? 0 : 1;
 }

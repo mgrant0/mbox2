@@ -7,7 +7,8 @@ Makes a full-size Digidesign Mbox 2 a standard Windows sound and MIDI device, fo
 **Limits:** the Mbox 2 can't do more than 48 kHz.
 
 **In a music program** (Ableton Live and so on), choose the ASIO driver "Mbox 2" and 44.1 or 48 kHz. Windows sound and MIDI keep working
-meanwhile. One program at a time can use the ASIO driver, 64-bit or 32-bit.
+meanwhile. Up to eight programs can use the ASIO driver at the same time, 64-bit or 32-bit. The Mbox 2 has one clock, so they
+must all use the same sample rate: the first one decides.
 
 ## Before you start
 - **Only the full-size Mbox 2** (the one with MIDI and S/PDIF sockets), with Avid's own firmware. Not the Mini, Micro or Pro.
@@ -33,7 +34,7 @@ It starts when you sign in, and reconnects after unplugging or sleep.
 - **In a Windows program:** record from **SPDIF Interface (Mbox 2)**. The input switches on when a program starts recording from it, and
   off about two seconds after it stops.
 - **In an ASIO program:** inputs 3 and 4. Switch them on in the driver's menu (Hardware Setup in Live). While an ASIO program is open, this
-  setting also decides for Windows; if it is off, Windows records silence from S/PDIF.
+  setting also decides for Windows, and it is the same for all ASIO programs; if it is off, Windows records silence from S/PDIF.
 
 While the input is on, the whole Mbox 2 follows the clock of the device connected to it, so all sound stops for a moment when it switches
 on or off. Set that device to 44.1 or 48 kHz. Don't connect the Mbox 2's own S/PDIF output to its input: that gives loud noise.

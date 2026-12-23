@@ -1,4 +1,5 @@
-// Lets one ASIO driver (src/mbox2full/asio/link.h) use the Mbox 2 along with Windows: hands it the input, and mixes its output in.
+// Lets music programs' ASIO drivers (src/mbox2full/asio/link.h) use the Mbox 2 along with Windows: hands them the input, and mixes
+// their output in.
 #pragma once
 
 #include <windows.h>
@@ -15,7 +16,7 @@ class Share {
   bool Start(int input_latency, int output_latency, int mode);  // false: no ASIO, everything else works
   void Stop();
   void Switching();  // like Stop(), but Start() follows soon with another mode
-  // The mode (shared.h) the connected driver needs; 0 without one. Waits for a change, at most `ms`.
+  // The mode (shared.h) the driver that connected last needs; 0 without one. The others follow. Waits for a change, at most `ms`.
   int Wanted(DWORD ms);
   // One turn of kSharedBlock frames; `spdif` may be null, `output` already holds Windows' audio. `late` and `gaps` are the Mbox 2's own
   // troubles, `measured` its real rate.
@@ -23,8 +24,8 @@ class Share {
 
  private:
   mbox2::asio::Shared* shared_ = nullptr;
-  HANDLE memory_ = nullptr, tick_ = nullptr, request_ = nullptr;
-  bool had_output_ = false;
+  HANDLE memory_ = nullptr, ticks_[mbox2::asio::kSharedClients] = {}, request_ = nullptr;
+  bool had_output_[mbox2::asio::kSharedClients] = {};
 };
 
 }  // namespace mbox2usb

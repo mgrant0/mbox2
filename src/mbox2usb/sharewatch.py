@@ -1,12 +1,14 @@
-"""Watches the memory the ASIO driver and mbox2usb share (src/mbox2full/asio/shared.h), read-only: sharewatch.py [SECONDS]
+"""Watches one connected music program in the memory the ASIO driver and mbox2usb share (src/mbox2full/asio/shared.h), read-only: sharewatch.py [SECONDS] [NUMBER, 0 to 7: the first that runs]
 Tells who is behind when sound drops out. "spare" is how much of the ASIO output was still waiting: at 0 the music program was late."""
 import mmap, struct, sys, time
 
 seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 30
-m = mmap.mmap(-1, 88, "Local\\Mbox2Usb-asio-memory-3", access=mmap.ACCESS_READ)
+RING = 16384 * 6; ONE = 40 + RING; m = mmap.mmap(-1, 64 + 2 * RING + 8 * ONE, "Local\\Mbox2Usb-asio-memory-4", access=mmap.ACCESS_READ)
+running = [i for i in range(8) if struct.unpack_from("<I", m, 64 + 2 * RING + i * ONE + 4)[0]]
+n = int(sys.argv[2]) if len(sys.argv) > 2 else (running or [0])[0]; print("connected and running:", running, "- watching", n)
 def read():
-    v = struct.unpack_from("<IIiIii qQQQQiIqq".replace(" ", ""), m, 0)
-    return dict(zip("alive switching mode session in_lat out_lat position dry measured late gaps wanted running begin end".split(), v))
+    v = struct.unpack_from("<IIiIiiqQQQ", m, 0) + struct.unpack_from("<iIqqIIQ", m, 64 + 2 * RING + n * ONE)
+    return dict(zip("alive switching mode session in_lat out_lat position measured late gaps wanted running begin end since unused dry".split(), v))
 first = last = read()
 print("since the Mbox 2 connected: music program too late %(dry)d, USB output late %(late)d, USB input lost %(gaps)d; ASIO running %(running)d; mode %(mode)d, really %(measured)d Hz" % first)
 start = time.perf_counter(); moved = start; spares = []; worst = 0

@@ -22,6 +22,15 @@ int64_t QpcNanoseconds() {
   return count.QuadPart / f.QuadPart * 1'000'000'000 + count.QuadPart % f.QuadPart * 1'000'000'000 / f.QuadPart;
 }
 
+// Whether a driver is connected at this number.
+bool Claimed(int client) {
+  wchar_t name[64];
+  swprintf_s(name, kSharedClaim, client);
+  const HANDLE claim = OpenMutexW(SYNCHRONIZE, FALSE, name);
+  if (claim) CloseHandle(claim);
+  return claim != nullptr;
+}
+
 }  // namespace
 
 // How far the output is put ahead of the earliest possible place, which would leave the host 1 ms to compute. This gives it a
@@ -33,13 +42,17 @@ int Link::Ahead(int frames) const {
   return frames;
 }
 
+bool Link::Attach() {
+  if (shared_) return true;
+  memory_ = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kSharedMemory);
+  request_ = OpenEventW(EVENT_MODIFY_STATE, FALSE, kSharedRequest);
+  if (memory_ && request_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
+  if (!shared_) Unmap();
+  return shared_ != nullptr;
+}
+
 bool Link::Map(std::string* error) {
-  if (!shared_) {
-    memory_ = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kSharedMemory);
-    tick_ = OpenEventW(SYNCHRONIZE, FALSE, kSharedTick);
-    request_ = OpenEventW(EVENT_MODIFY_STATE, FALSE, kSharedRequest);
-    if (memory_ && tick_ && request_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
-  }
+  Attach();
   for (const ULONGLONG start = GetTickCount64(); shared_ && shared_->switching && GetTickCount64() - start < kSwitchTime;) Sleep(10);
   if (shared_ && shared_->alive) return true;
   Unmap();
@@ -58,18 +71,54 @@ void Link::Unmap() {
 
 bool Link::Find(std::string* error) { return Map(error); }
 
+int Link::OtherRate() {
+  if (!Attach()) return 0;
+  for (int i = 0; i < kSharedClients; ++i) {
+    const SharedClient& client = shared_->clients[i];
+    if (&client != mine_ && client.wanted && Claimed(i)) return ModeRate(client.wanted);
+  }
+  return 0;
+}
+
+// Takes a free SharedClient, unless others use another rate. One driver at a time.
+bool Link::Claim(int mode, std::string* error) {
+  const HANDLE lock = CreateMutexW(nullptr, FALSE, kSharedLock);
+  if (lock) WaitForSingleObject(lock, 2000);
+  const int other = OtherRate();
+  if (other && other != ModeRate(mode)) {
+    *error = std::string("Another music program uses the Mbox 2 at ") + (other == kRate ? "48" : "44.1") + " kHz. Choose the same sample rate here, or close it there.";
+  } else {
+    *error = "Too many programs are using the Mbox 2's ASIO driver. Close one of them first.";
+    for (int i = 0; i < kSharedClients && !claim_; ++i) {
+      wchar_t name[64];
+      swprintf_s(name, kSharedClaim, i);
+      claim_ = CreateMutexW(nullptr, FALSE, name);
+      if (claim_ && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(claim_);
+        claim_ = nullptr;
+      }
+      if (!claim_) continue;
+      swprintf_s(name, kSharedTick, i);
+      tick_ = OpenEventW(SYNCHRONIZE, FALSE, name);
+      mine_ = &shared_->clients[i];
+      mine_->running = 0;  // a program that crashed may have left it on
+      mine_->out_begin = mine_->out_end.load();
+      mine_->since = ++shared_->requests;
+      mine_->wanted = mode;
+    }
+  }
+  if (lock) ReleaseMutex(lock), CloseHandle(lock);
+  return mine_ && tick_;
+}
+
 bool Link::Open(int frames, int hz, bool spdif, StreamClient* client, std::string* error) {
   Close();
   if (!Map(error)) return false;
-  claim_ = CreateMutexW(nullptr, FALSE, kSharedClient);
-  if (!claim_ || GetLastError() == ERROR_ALREADY_EXISTS) {
-    if (claim_) CloseHandle(claim_);
-    claim_ = nullptr;
-    *error = "Another program is using the Mbox 2's ASIO driver. Close it there first.";
+  const int mode = SharedMode(hz, spdif);
+  if (!Claim(mode, error)) {
+    Close();
     return false;
   }
-  const int mode = SharedMode(hz, spdif);
-  shared_->wanted = mode;
   SetEvent(request_);
   for (const ULONGLONG start = GetTickCount64(); shared_->mode != mode || !shared_->alive; Sleep(5)) {
     if (GetTickCount64() - start < kSwitchTime) continue;
@@ -97,7 +146,7 @@ void Link::Start() {
   next_ = start_ = shared_->position;
   callbacks_ = skipped_ = 0;
   max_process_us_ = 0;
-  dry_ = dry_seen_ = shared_->dry;
+  dry_ = dry_seen_ = mine_->dry;
   dropouts_.clear();
   dropouts_.reserve(kDropouts);
   turn_us_ = 0;
@@ -105,9 +154,9 @@ void Link::Start() {
   device_late_ = shared_->device_late;
   device_gaps_ = shared_->device_gaps;
   const int64_t first = next_ + frames_ + Ahead(frames_);
-  shared_->out_begin = first;
-  shared_->out_end = first;
-  shared_->running = 1;
+  mine_->out_begin = first;
+  mine_->out_end = first;
+  mine_->running = 1;
   running_ = true;
   LeaveCriticalSection(&lock_);
 }
@@ -118,8 +167,8 @@ void Link::Stop() {
   EnterCriticalSection(&lock_);
   if (running_) {
     stopped = true;
-    shared_->running = 0;
-    shared_->out_begin = shared_->out_end.load();  // silent at once
+    mine_->running = 0;
+    mine_->out_begin = mine_->out_end.load();  // silent at once
   }
   running_ = false;
   LeaveCriticalSection(&lock_);
@@ -150,10 +199,9 @@ void Link::Close() {
   }
   if (lock_ready_) DeleteCriticalSection(&lock_);
   lock_ready_ = false;
-  if (claim_) {
-    if (shared_) shared_->wanted = 0;
-    CloseHandle(claim_);
-  }
+  if (mine_) mine_->wanted = 0;
+  mine_ = nullptr;
+  if (claim_) CloseHandle(claim_);
   claim_ = nullptr;
   Unmap();
 }
@@ -170,11 +218,11 @@ StreamStats Link::stats() const {
   s.max_process_us = max_process_us_;
   s.input_safety = Ahead(frames_);
   s.input_age_frames = frames_;
-  if (shared_) {
+  if (mine_) {
     s.periods = static_cast<uint64_t>(shared_->position - start_) / kSharedBlock;
-    s.late_periods = shared_->dry - dry_ + shared_->device_late - device_late_;
+    s.late_periods = mine_->dry - dry_ + shared_->device_late - device_late_;
     s.measured_rate = static_cast<int>(shared_->measured);
-    s.input_waits = shared_->dry - dry_;
+    s.input_waits = mine_->dry - dry_;
     s.capture_gaps = shared_->device_gaps - device_gaps_;
   }
   return s;
@@ -200,7 +248,13 @@ void Link::Run() {
     LeaveCriticalSection(&lock_);
   }
   if (lost_) {
-    Log("ASIO: the Mbox 2 is gone");
+    // The host may never close this; it mustn't hold others up, or count as late.
+    EnterCriticalSection(&lock_);
+    mine_->running = 0;
+    mine_->out_begin = mine_->out_end.load();
+    mine_->wanted = 0;
+    LeaveCriticalSection(&lock_);
+    Log(shared_->alive || shared_->switching ? "ASIO: the Mbox 2's settings changed" : "ASIO: the Mbox 2 is gone");
     client_->DeviceLost();
   }
   if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
@@ -208,7 +262,7 @@ void Link::Run() {
 
 void Link::Turn() {
   // So late that this buffer's output could no longer be heard: leave out whole buffers, which keeps the delay the same.
-  const int64_t ahead = shared_->out_end - next_ - frames_;  // Ahead() as it was at Start()
+  const int64_t ahead = mine_->out_end - next_ - frames_;  // Ahead() as it was at Start()
   const int64_t behind = shared_->position - next_ - frames_;
   behind_ = std::max(behind_, behind);
   int64_t skip = 0;
@@ -226,11 +280,11 @@ void Link::Turn() {
   turn_us_ = std::max(turn_us_, took);
   ++callbacks_;
   const int64_t to = next_ + frames_ + ahead;
-  SharedPieces(shared_->output, to, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, out_.data() + at, bytes); });
-  if (skip) shared_->out_begin = to;
-  shared_->out_end = to + frames_;
+  SharedPieces(mine_->output, to, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, out_.data() + at, bytes); });
+  if (skip) mine_->out_begin = to;
+  mine_->out_end = to + frames_;
   next_ += frames_;
-  if (const uint64_t dry = shared_->dry; dry != dry_seen_) {
+  if (const uint64_t dry = mine_->dry; dry != dry_seen_) {
     if (dropouts_.size() < kDropouts) {
       Dropout d{{}, static_cast<int>(turn_us_), static_cast<int>(behind_)};
       GetLocalTime(&d.time);
