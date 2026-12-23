@@ -28,7 +28,7 @@ Windows sees a standard USB audio and MIDI device. The bridge handles the specia
                  │                              │
            Local USB/IP                         │
                  │                              │
-       ┌─────────▼──────────────────────────────▼────────┐
+       ┌─────────▼──────────────────────────────▼───────┐
        │                 mbox2usbw.exe                  │
        │                                                │
        │   Virtual USB server       ASIO client manager │
