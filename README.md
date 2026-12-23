@@ -5,7 +5,7 @@
 Makes a **full-size Digidesign Mbox 2** (the one with MIDI and S/PDIF sockets) work as a standard sound and MIDI device on
 Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmware isn't touched.
 
-**Status: experimental.** It works on the author's PC; nobody else has tried it yet.
+**Status: experimental.**
 
 | | |
 |---|---|
