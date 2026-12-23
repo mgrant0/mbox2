@@ -25,7 +25,7 @@ Share::~Share() {
   if (request_) CloseHandle(request_);
 }
 
-bool Share::Start(int input_latency, int output_latency, int rate) {
+bool Share::Start(int input_latency, int output_latency, int mode) {
   if (!shared_) {
     if (!memory_) memory_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), kSharedMemory);
     if (!tick_) tick_ = CreateEventW(nullptr, FALSE, FALSE, kSharedTick);
@@ -36,7 +36,8 @@ bool Share::Start(int input_latency, int output_latency, int rate) {
   // A driver may still hold the memory from before: only `position` going on from there keeps its old output in the past.
   shared_->input_latency = input_latency;
   shared_->output_latency = output_latency;
-  shared_->rate = rate;
+  shared_->mode = mode;
+  shared_->measured = 0;
   had_output_ = false;
   ++shared_->session;
   shared_->alive = 1;
@@ -65,17 +66,18 @@ int Share::Wanted(DWORD ms) {
   }
   WaitForSingleObject(request_, ms);
   const int wanted = shared_->wanted;
-  if (wanted != 44100 && wanted != 48000) return 0;
+  if (ModeRate(wanted) != 44100 && ModeRate(wanted) != 48000) return 0;
   const HANDLE client = OpenMutexW(SYNCHRONIZE, FALSE, kSharedClient);  // gone if the music program crashed
   if (!client) return 0;
   CloseHandle(client);
   return wanted;
 }
 
-void Share::Turn(const uint8_t* input, uint8_t* output, uint64_t late, uint64_t gaps) {
+void Share::Turn(const uint8_t* input, const uint8_t* spdif, uint8_t* output, uint64_t late, uint64_t gaps, int measured) {
   if (!shared_) return;
   const int64_t position = shared_->position;
   SharedPieces(shared_->input, position, kSharedBlock, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, input + at, bytes); });
+  if (spdif) SharedPieces(shared_->spdif, position, kSharedBlock, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, spdif + at, bytes); });
   const int64_t end = std::min<int64_t>(shared_->out_end, position + kSharedBlock);
   const int64_t begin = std::max<int64_t>(shared_->out_begin, position);
   if (begin < end) {
@@ -85,6 +87,7 @@ void Share::Turn(const uint8_t* input, uint8_t* output, uint64_t late, uint64_t 
   const bool full = end == position + kSharedBlock && begin < end;
   if (had_output_ && !full && shared_->running) ++shared_->dry;
   had_output_ = full;
+  shared_->measured = static_cast<uint64_t>(measured);
   shared_->device_late = late;
   shared_->device_gaps = gaps;
   shared_->position = position + kSharedBlock;

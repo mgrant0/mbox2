@@ -12,13 +12,14 @@ namespace mbox2usb {
 class Share {
  public:
   ~Share();
-  bool Start(int input_latency, int output_latency, int rate);  // false: no ASIO, everything else works
+  bool Start(int input_latency, int output_latency, int mode);  // false: no ASIO, everything else works
   void Stop();
-  void Switching();  // like Stop(), but Start() follows soon with another rate
-  // The rate the connected driver needs; 0 without one. Waits for a change, at most `ms`.
+  void Switching();  // like Stop(), but Start() follows soon with another mode
+  // The mode (shared.h) the connected driver needs; 0 without one. Waits for a change, at most `ms`.
   int Wanted(DWORD ms);
-  // One turn of kSharedBlock frames; `output` already holds Windows' audio. `late` and `gaps` are the Mbox 2's own troubles.
-  void Turn(const uint8_t* input, uint8_t* output, uint64_t late, uint64_t gaps);
+  // One turn of kSharedBlock frames; `spdif` may be null, `output` already holds Windows' audio. `late` and `gaps` are the Mbox 2's own
+  // troubles, `measured` its real rate.
+  void Turn(const uint8_t* input, const uint8_t* spdif, uint8_t* output, uint64_t late, uint64_t gaps, int measured);
 
  private:
   mbox2::asio::Shared* shared_ = nullptr;

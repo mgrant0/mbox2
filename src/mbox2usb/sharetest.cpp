@@ -19,14 +19,23 @@ using namespace mbox2::asio;
 namespace {
 constexpr int kTurnBytes = kSharedBlock * kSharedFrameBytes;
 
+void Put(uint8_t* p, int32_t v) {
+  for (int b = 0; b < 3; ++b) p[b] = static_cast<uint8_t>(v >> 8 * b);
+}
+int32_t Get(const uint8_t* p) { return static_cast<int32_t>(static_cast<uint32_t>(p[0]) << 8 | static_cast<uint32_t>(p[1]) << 16 | static_cast<uint32_t>(p[2]) << 24) >> 8; }
+
 struct Host final : Engine::Client {
   double load_ms = 0;
-  int64_t stall_at = -1, expected = 0, jumps = 0;
+  int64_t stall_at = -1, expected = 0, jumps = 0, wrong_spdif = 0;
   std::atomic<bool> lost{false};
-  void Process(const uint8_t* input, const uint8_t*, uint8_t* output, int frames, int64_t position, int64_t) override {
+  void Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t position, int64_t) override {
     if (position != expected) ++jumps;
     expected = position + frames;
     memcpy(output, input, static_cast<size_t>(frames) * kSharedFrameBytes);
+    for (int i = 0; i < frames; ++i) {  // S/PDIF belongs to the same frames
+      const int32_t n = Get(input + i * 6);
+      if (Get(spdif + i * 6) != (n ^ 0x2AAAAA) || Get(spdif + i * 6 + 3) != (n ^ 0x155555)) ++wrong_spdif;
+    }
     if (load_ms > 0) {
       LARGE_INTEGER f, a, b;
       QueryPerformanceFrequency(&f);
@@ -39,11 +48,6 @@ struct Host final : Engine::Client {
   void DeviceLost() override { lost = true; }
 };
 
-void Put(uint8_t* p, int32_t v) {
-  for (int b = 0; b < 3; ++b) p[b] = static_cast<uint8_t>(v >> 8 * b);
-}
-int32_t Get(const uint8_t* p) { return static_cast<int32_t>(static_cast<uint32_t>(p[0]) << 8 | static_cast<uint32_t>(p[1]) << 16 | static_cast<uint32_t>(p[2]) << 24) >> 8; }
-
 bool Case(const char* name, int frames, double load_ms, bool stall, int32_t windows, bool may_drop) {
   mbox2usb::Share share;
   Link link;
@@ -51,13 +55,13 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
   host.load_ms = load_ms;
   host.stall_at = stall ? 24000 : -1;
   std::string error;
-  if (!share.Start(128, 353, 48000) || !link.Open(frames, 48000, &host, &error)) {
+  if (!share.Start(128, 353, SharedMode(48000, true)) || !link.Open(frames, 48000, true, &host, &error)) {
     printf("FAIL  %s: %s\n", name, error.c_str());
     return false;
   }
   const int delay = link.input_latency(frames) + link.output_latency(frames) - 128 - 353;
   constexpr int kSeconds = 3;
-  uint8_t input[kTurnBytes], output[kTurnBytes];
+  uint8_t input[kTurnBytes], spdif[kTurnBytes], output[kTurnBytes];
   int64_t right = 0, silent = 0, wrong = 0, last_wrong = -1;
   bool begun = false;
   LARGE_INTEGER f, t0, now;
@@ -75,10 +79,12 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
       for (int i = 0; i < kSharedBlock; ++i) {
         Put(input + i * 6, static_cast<int32_t>(frame + i + 1));
         Put(input + i * 6 + 3, -static_cast<int32_t>(frame + i + 1));
+        Put(spdif + i * 6, static_cast<int32_t>(frame + i + 1) ^ 0x2AAAAA);
+        Put(spdif + i * 6 + 3, static_cast<int32_t>(frame + i + 1) ^ 0x155555);
         Put(output + i * 6, windows);
         Put(output + i * 6 + 3, windows);
       }
-      share.Turn(input, output, 0, 0);
+      share.Turn(input, spdif, output, 0, 0, 48000);
       for (int i = 0; i < kSharedBlock; ++i) {
         const int32_t left = Get(output + i * 6) - windows, sent = static_cast<int32_t>(frame + i + 1 - delay);
         const int32_t other = Get(output + i * 6 + 3) - windows;
@@ -92,7 +98,7 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
   const auto stats = link.stats();
   share.Stop();
   for (int i = 0; i < 100 && !host.lost; ++i) Sleep(10);
-  const bool ok = !wrong && right > 48000 && host.lost && (may_drop || (!silent && !host.jumps && !stats.late_periods));
+  const bool ok = !wrong && !host.wrong_spdif && right > 48000 && host.lost && (may_drop || (!silent && !host.jumps && !stats.late_periods));
   printf("%s  %-34s delay %4d: %lld right, %lld silent, %lld wrong (last %lld); late %llu, skipped %llu, longest turn %.0f us%s\n", ok ? "ok  " : "FAIL", name, delay, right, silent, wrong,
          last_wrong, stats.late_periods, stats.input_dropped, stats.max_process_us, host.lost ? "" : "; loss not noticed");
   return ok;

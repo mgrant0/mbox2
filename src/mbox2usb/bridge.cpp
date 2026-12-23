@@ -19,11 +19,11 @@ static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio
 }  // namespace
 
 bool Bridge::Start(std::string* error) {
-  if (!engine_.Open(kFrames, false, this, this, error)) return false;
-  if (!share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames), engine_.rate())) mbox2::asio::Log("no memory to share with the ASIO driver");
+  if (!engine_.Open(kFrames, mbox2::asio::kRate, mbox2::asio::Clock::kInternal, this, this, error)) return false;
+  if (!share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames), mode_)) mbox2::asio::Log("no memory to share with the ASIO driver");
   engine_.Start();
   quit_ = false;
-  watcher_ = std::thread([this] { WatchRate(); });
+  watcher_ = std::thread([this] { WatchMode(); });
   return true;
 }
 
@@ -35,7 +35,7 @@ void Bridge::Stop() {
   engine_.Close();
 }
 
-void Bridge::Process(const uint8_t* input, const uint8_t*, uint8_t* output, int frames, int64_t, int64_t) {
+void Bridge::Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t, int64_t) {
   if (to_windows_) {
     to_windows_->Put(input, frames);
     int count = to_windows_->Ready();
@@ -52,23 +52,25 @@ void Bridge::Process(const uint8_t* input, const uint8_t*, uint8_t* output, int 
     server_->Pull(output, frames);
   }
   const auto s = engine_.stats();
-  share_.Turn(input, output, s.late_periods, s.capture_gaps);
+  share_.Turn(input, spdif, output, s.late_periods, s.capture_gaps, s.measured_rate);
 }
 
-void Bridge::WatchRate() {
+void Bridge::WatchMode() {
   ULONGLONG idle_since = GetTickCount64();
   while (!quit_) {
     const int wanted = share_.Wanted(kRateLook);
     const ULONGLONG now = GetTickCount64();
     if (wanted) idle_since = now;
     if (quit_ || lost_) continue;
-    if (wanted && wanted != engine_.rate()) ChangeRate(wanted);
-    else if (!wanted && engine_.rate() != mbox2::asio::kRate && now - idle_since > kRateBack) ChangeRate(mbox2::asio::kRate);
+    if (wanted && wanted != mode_) ChangeMode(wanted);
+    else if (!wanted && mode_ != mbox2::asio::kRate && now - idle_since > kRateBack) ChangeMode(mbox2::asio::kRate);
   }
 }
 
-void Bridge::ChangeRate(int hz) {
-  mbox2::asio::Log("changing to %d Hz", hz);
+void Bridge::ChangeMode(int mode) {
+  const int hz = mbox2::asio::ModeRate(mode);
+  const bool spdif = mbox2::asio::ModeSpdif(mode);
+  mbox2::asio::Log("changing to %d Hz%s", hz, spdif ? ", S/PDIF input on" : "");
   share_.Switching();
   engine_.Stop();
   // Windows' streams go on meanwhile, in silence, so its drivers notice nothing.
@@ -92,16 +94,17 @@ void Bridge::ChangeRate(int hz) {
     to_windows_.emplace(hz, mbox2::asio::kRate);
     from_windows_.emplace(mbox2::asio::kRate, hz);
   }
+  mode_ = mode;
   std::string error;
-  const bool ok = engine_.Open(kFrames, false, this, this, &error, hz);
+  const bool ok = engine_.Open(kFrames, hz, spdif ? mbox2::asio::Clock::kSpdif : mbox2::asio::Clock::kInternal, this, this, &error);
   done = true;
   filler.join();
   if (!ok || lost_) {
-    mbox2::asio::Log("the rate change failed: %s", error.c_str());
+    mbox2::asio::Log("the change failed: %s", error.c_str());
     DeviceLost();  // everything starts over
     return;
   }
-  share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames), hz);
+  share_.Start(engine_.input_latency(kFrames), engine_.output_latency(kFrames), mode);
   engine_.Start();
 }
 

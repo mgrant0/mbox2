@@ -30,8 +30,8 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   mbox2::asio::Engine::Stats stats() const { return engine_.stats(); }
 
  private:
-  void WatchRate();
-  void ChangeRate(int hz);
+  void WatchMode();
+  void ChangeMode(int mode);
   void Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t position, int64_t time_ns) override;
   void DeviceLost() override;
   void Attach(bool attached) override;
@@ -43,6 +43,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   mbox2::asio::Engine engine_;
   std::atomic<bool> lost_{false}, quit_{false};
   std::thread watcher_;
+  int mode_ = mbox2::asio::kRate;  // shared.h; anything else only while an ASIO driver asks for it
   std::optional<Resampler> to_windows_, from_windows_;  // only at 44.1 kHz
   std::vector<uint8_t> converted_;
   std::mutex mutex_;

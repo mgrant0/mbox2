@@ -51,13 +51,6 @@ void SwapBytes(uint8_t* data, size_t bytes) {
 
 }  // namespace
 
-Clock SavedClock() { return Setting(L"ClockSource", 0, 0, 1) == 1 ? Clock::kSpdif : Clock::kInternal; }
-
-bool SaveClock(Clock clock) {
-  const DWORD value = static_cast<DWORD>(clock);
-  return RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"ClockSource", REG_DWORD, &value, sizeof value) == ERROR_SUCCESS;
-}
-
 // Converter and USB delays the engine can't see. Their sum, 177 frames, was measured with a cable from Mon Out L to
 // line input 1 (asiotest --signal chirp): the same to the frame for every sweep, at every buffer size tried. How
 // it divides between input and output is a guess, but aligning recordings only depends on the sum.
@@ -80,7 +73,7 @@ bool Engine::Find(std::string* error) {
   return true;
 }
 
-bool Engine::Open(int frames, bool want_spdif, MidiSide* midi, Client* client, std::string* error, int hz) {
+bool Engine::Open(int frames, int hz, Clock clock, MidiSide* midi, Client* client, std::string* error) {
   Close();
   hz_ = hz;
   nominal_ = hz / 1000;
@@ -92,8 +85,7 @@ bool Engine::Open(int frames, bool want_spdif, MidiSide* midi, Client* client, s
   };
   if (!device_.Open(error)) return fail();
   if (!probe::StartMbox2(&device_, [](const std::string& line) { Log("%s", line.c_str()); }, error, hz)) return fail();
-  const bool follow = SavedClock() == Clock::kSpdif;
-  spdif_ = follow && want_spdif;
+  const bool follow = spdif_ = clock == Clock::kSpdif;
   Log("clock: %s", follow ? "S/PDIF input" : "internal");
   if (!device_.SelectAlternate(kOutInterface, kOutAlternate, error) ||
       (spdif_ && !device_.SelectAlternate(kSpdifInterface, kFollowSpdif, error)) ||
@@ -107,6 +99,7 @@ bool Engine::Open(int frames, bool want_spdif, MidiSide* midi, Client* client, s
   quit_ = lost_ = streaming_ = false;
   running_ = false;
   position_ = 0;
+  frames_this_second_ = measured_ = 0;
   packets_ = callbacks_ = dropped_ = added_ = gaps_ = late_ = 0;
   max_process_us_ = 0;
   if (!lock_ready_) InitializeCriticalSection(&lock_);
@@ -167,6 +160,7 @@ Engine::Stats Engine::stats() const {
   s.capture_gaps = gaps_;
   s.late_periods = late_;
   s.max_process_us = max_process_us_;
+  s.measured_rate = measured_;
   s.input_safety = queue_ms_ * hz_ / 1000 - frames_;
   s.input_age_frames = frames_;
   s.output_queue_frames = queue_ms_ * hz_ / 1000;
@@ -332,6 +326,11 @@ bool Engine::OnInput(probe::IsoTransfer* transfer) {
     if (count > kWarmupPackets) ++gaps_;
     std::fill(std::begin(data), std::end(data), uint8_t{0});
     frames = nominal_;
+  }
+  frames_this_second_ += frames;
+  if (count % 1000 == 0) {
+    measured_ = frames_this_second_;
+    frames_this_second_ = 0;
   }
   return Advance(data, frames);
 }

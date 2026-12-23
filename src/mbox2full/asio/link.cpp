@@ -58,7 +58,7 @@ void Link::Unmap() {
 
 bool Link::Find(std::string* error) { return Map(error); }
 
-bool Link::Open(int frames, int hz, Engine::Client* client, std::string* error) {
+bool Link::Open(int frames, int hz, bool spdif, Engine::Client* client, std::string* error) {
   Close();
   if (!Map(error)) return false;
   claim_ = CreateMutexW(nullptr, FALSE, kSharedClient);
@@ -68,18 +68,21 @@ bool Link::Open(int frames, int hz, Engine::Client* client, std::string* error) 
     *error = "Another program is using the Mbox 2's ASIO driver. Close it there first.";
     return false;
   }
-  shared_->wanted = hz;
+  const int mode = SharedMode(hz, spdif);
+  shared_->wanted = mode;
   SetEvent(request_);
-  for (const ULONGLONG start = GetTickCount64(); shared_->rate != hz || !shared_->alive; Sleep(5)) {
+  for (const ULONGLONG start = GetTickCount64(); shared_->mode != mode || !shared_->alive; Sleep(5)) {
     if (GetTickCount64() - start < kSwitchTime) continue;
     Close();
     *error = "The Mbox 2 didn't change its sample rate. Unplug it, plug it in again and try once more.";
     return false;
   }
   frames_ = frames;
+  spdif_ = spdif;
   client_ = client;
   session_ = shared_->session;
   in_.assign(static_cast<size_t>(frames) * kSharedFrameBytes, 0);
+  in_spdif_.assign(static_cast<size_t>(frames) * kSharedFrameBytes, 0);
   out_.assign(static_cast<size_t>(frames) * kSharedFrameBytes, 0);
   quit_ = lost_ = false;
   running_ = false;
@@ -170,6 +173,7 @@ Engine::Stats Link::stats() const {
   if (shared_) {
     s.periods = static_cast<uint64_t>(shared_->position - start_) / kSharedBlock;
     s.late_periods = shared_->dry - dry_ + shared_->device_late - device_late_;
+    s.measured_rate = static_cast<int>(shared_->measured);
     s.input_waits = shared_->dry - dry_;
     s.capture_gaps = shared_->device_gaps - device_gaps_;
   }
@@ -214,8 +218,9 @@ void Link::Turn() {
     skipped_ += static_cast<uint64_t>(skip / frames_);
   }
   SharedPieces(shared_->input, next_, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(in_.data() + at, ring, bytes); });
+  if (spdif_) SharedPieces(shared_->spdif, next_, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(in_spdif_.data() + at, ring, bytes); });
   const int64_t begin = QpcNanoseconds();
-  client_->Process(in_.data(), nullptr, out_.data(), frames_, next_ - start_, begin);
+  client_->Process(in_.data(), spdif_ ? in_spdif_.data() : nullptr, out_.data(), frames_, next_ - start_, begin);
   const double took = static_cast<double>(QpcNanoseconds() - begin) / 1000;
   max_process_us_ = std::max(max_process_us_.load(), took);
   turn_us_ = std::max(turn_us_, took);

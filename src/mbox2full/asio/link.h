@@ -24,8 +24,8 @@ class Link {
   Link& operator=(const Link&) = delete;
 
   bool Find(std::string* error);  // whether the program runs and has the Mbox 2
-  // Has the program change the Mbox 2's rate if needed, which takes about half a second.
-  bool Open(int frames, int hz, Engine::Client* client, std::string* error);
+  // Has the program change the Mbox 2's rate and clock if needed, which takes about half a second.
+  bool Open(int frames, int hz, bool spdif, Engine::Client* client, std::string* error);
   void Start();
   void Stop();  // on return, Process() is not running and won't be called again until Start()
   void Close();
@@ -48,6 +48,7 @@ class Link {
   HANDLE memory_ = nullptr, tick_ = nullptr, request_ = nullptr, claim_ = nullptr;
   Engine::Client* client_ = nullptr;
   int frames_ = 0;
+  bool spdif_ = false;
   uint32_t session_ = 0;
   std::thread thread_;
   std::atomic<bool> quit_{false}, lost_{false};
@@ -55,7 +56,7 @@ class Link {
   bool lock_ready_ = false;
   bool running_ = false;
   int64_t next_ = 0, start_ = 0;  // the next input frame to hand over, and the first one
-  std::vector<uint8_t> in_, out_;
+  std::vector<uint8_t> in_, in_spdif_, out_;
 
   std::atomic<uint64_t> callbacks_{0}, skipped_{0};
   std::atomic<double> max_process_us_{0};

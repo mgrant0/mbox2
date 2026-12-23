@@ -53,8 +53,6 @@ constexpr bool BufferAllowed(long frames) {
 }
 
 enum class Clock { kInternal = 0, kSpdif = 1 };  // also the ASIO clock source indexes
-Clock SavedClock();
-bool SaveClock(Clock clock);
 
 class Engine {
  public:
@@ -83,6 +81,7 @@ class Engine {
     uint64_t late_periods = 0;     // times the output ran dry, or output packets that failed
     uint64_t latency_changes = 0;  // -
     double max_process_us = 0;
+    int measured_rate = 0;  // Hz, over the last second; 0 before that
     int input_safety = 0;  // output safety margin, frames
     int input_age_frames = 0;
     int output_queue_frames = 0;
@@ -98,8 +97,8 @@ class Engine {
   // Whether the Mbox 2 is there with the right driver; false with a message for the user otherwise.
   bool Find(std::string* error);
   // Starts the device and streams silence until Start(). Up to 5 s right after the device was plugged in.
-  // The S/PDIF input is only opened if wanted and the clock is kSpdif.
-  bool Open(int frames, bool want_spdif, MidiSide* midi, Client* client, std::string* error, int hz = kRate);
+  // The S/PDIF input is only open if the clock is kSpdif; hz should then be the rate of the device connected to it.
+  bool Open(int frames, int hz, Clock clock, MidiSide* midi, Client* client, std::string* error);
   void Start();
   // On return, Process() is not running and won't be called again until Start().
   void Stop();
@@ -164,6 +163,8 @@ class Engine {
   int leave_out_ = 0;  // output packets still to leave out
   int64_t last_submit_ns_ = 0;  // 0 until the first output packet after priming
 
+  int frames_this_second_ = 0;  // engine thread
+  std::atomic<int> measured_{0};
   std::atomic<uint64_t> packets_{0}, callbacks_{0}, dropped_{0}, added_{0}, gaps_{0}, late_{0};
   std::atomic<double> max_process_us_{0};
 };
