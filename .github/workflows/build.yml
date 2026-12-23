@@ -19,8 +19,11 @@ jobs:
           foreach ($build in @('build-full', 'x64'), @('build-arm64', 'ARM64')) {
             cmake -S src/mbox2full -B $build[0] -A $build[1]
             if ($LASTEXITCODE) { exit 1 }
-            cmake --build $build[0] --config Release --parallel
-            if ($LASTEXITCODE) { exit 1 }
+            cmake --build $build[0] --config Release --parallel | Tee-Object build.log
+            if ($LASTEXITCODE) {  # shown on the run's page, also to those not signed in
+              Select-String build.log -Pattern ' error ' | Select-Object -First 8 | ForEach-Object { "::error::$($_.Line.Trim())" }
+              exit 1
+            }
           }
       # The other tests need a Mbox 2, or steadier timing than a shared build machine has.
       - name: Test the sample rate conversion
