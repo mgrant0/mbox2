@@ -1,0 +1,282 @@
+; The installer for users: build-full\package\Mbox2-Setup-VERSION-ARCH.exe, made by package.ps1 with Inno Setup 6.7 or later.
+;   1. Installs what is missing, with winget: usbipd-win (it brings VirtualBox's signed USB driver) and usbip-win2 0.9.8.1 (a signed
+;      virtual USB port).
+;   2. Puts the VirtualBox USB driver on the Mbox 2. Windows ties that to the USB socket: after moving the Mbox 2 to another one,
+;      run the installer again.
+;   3. Installs the program and has Task Scheduler start it at every sign-in, without administrator rights. A second task runs for
+;      a moment, with system rights, when Windows starts: Windows loads the USB driver too early then, and this starts it again.
+;   4. Registers the ASIO driver "Mbox 2".
+; Nothing is written to the Mbox 2. Uninstalling undoes all of it, and offers to remove a helper only if this installed it and
+; nothing else is seen using it.
+#if !Defined(Version) || !Defined(FileVersion) || !Defined(Arch) || !Defined(Stage)
+  #error Use package.ps1
+#endif
+
+[Setup]
+AppId={{7B0C3A52-5E0B-4C62-9C43-5D1B0B8E2A17}
+AppName=Mbox 2 Open Driver
+AppVersion={#Version}
+AppVerName=Mbox 2 Open Driver {#Version}
+AppPublisher=mbox2 project
+AppPublisherURL=https://github.com/mgrant0/mbox2
+AppSupportURL=https://github.com/mgrant0/mbox2/blob/main/docs/mbox2-full/INSTALL.md
+VersionInfoVersion={#FileVersion}
+VersionInfoDescription=Setup for the full-size Digidesign Mbox 2
+LicenseFile={#Stage}\LICENSE.txt
+InfoBeforeFile=setup-info.txt
+OutputDir={#Stage}\..
+OutputBaseFilename=Mbox2-Setup-{#Version}-{#Arch}
+MinVersion=10.0.22000
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+#endif
+PrivilegesRequired=admin
+DefaultDirName={autopf}\Mbox2Usb
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+UninstallDisplayIcon={app}\mbox2usbw.exe
+WizardStyle=modern
+; A music program may have the old ASIO driver loaded. It is renamed below instead: closing the program could lose work.
+CloseApplications=no
+; The log and the ASIO settings are the user's own.
+UsedUserAreasWarning=no
+
+[Files]
+Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
+
+[InstallDelete]
+Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\uninstall.ps1"
+
+[Registry]
+Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}"; ValueType: string; ValueData: "Mbox 2"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}\InprocServer32"; ValueType: string; ValueData: "{app}\mbox2fullasio.dll"
+Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+Root: HKLM; Subkey: "SOFTWARE\ASIO\Mbox 2"; ValueType: string; ValueName: "CLSID"; ValueData: "{{CE6E138C-8C4C-4AD4-A919-7CC67495C824}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "SOFTWARE\ASIO\Mbox 2"; ValueType: string; ValueName: "Description"; ValueData: "Mbox 2"
+
+[UninstallDelete]
+Type: files; Name: "{app}\*.old"
+Type: filesandordirs; Name: "{localappdata}\Mbox2Usb"
+
+[Code]
+const
+  TaskName = 'Mbox 2 Open Driver';
+  RepairName = 'Mbox 2 Open Driver startup';
+  SettingsKey = 'SOFTWARE\Mbox2Usb';  { which helper programs were installed here }
+  UsbipdId = 'dorssel.usbipd-win';
+  UsbipId = 'vadimgrn.usbip-win2';
+
+function Usbipd: String;
+begin
+  Result := ExpandConstant('{autopf}\usbipd-win\usbipd.exe');
+end;
+
+function Usbip: String;
+begin
+  Result := ExpandConstant('{autopf}\USBip\usbip.exe');
+end;
+
+{ The exit code, or -1. }
+function Run(const FileName, Params: String): Integer;
+begin
+  Log('Running ' + FileName + ' ' + Params);
+  if not Exec(FileName, Params, '', SW_HIDE, ewWaitUntilTerminated, Result) then Result := -1;
+  Log('Exit code ' + IntToStr(Result));
+end;
+
+function Output(const FileName, Params: String; var Text: String): Boolean;
+var
+  Captured: TExecOutput;
+  Code: Integer;
+begin
+  Text := '';
+  Result := False;
+  try
+    Result := ExecAndCaptureOutput(FileName, Params, '', SW_HIDE, ewWaitUntilTerminated, Code, Captured) and (Code = 0);
+    Text := StringJoin(#10, Captured.StdOut);
+  except
+    Log(GetExceptionMessage);
+  end;
+end;
+
+function Schtasks(const Params: String): Integer;
+begin
+  Result := Run(ExpandConstant('{sys}\schtasks.exe'), Params);
+end;
+
+{ In a visible window: winget shows progress, and asks about terms there. }
+function InstallTool(const Id, Version, FileName, Page: String): String;
+var
+  Params: String;
+  Code: Integer;
+begin
+  Result := '';
+  Params := '/c winget install --exact --id ' + Id;
+  if Version <> '' then Params := Params + ' --version ' + Version;
+  if not Exec(ExpandConstant('{cmd}'), Params, '', SW_SHOW, ewWaitUntilTerminated, Code) then Code := -1;
+  Log(Id + ': winget exit code ' + IntToStr(Code));
+  if FileExists(FileName) then
+    RegWriteDWordValue(HKLM, SettingsKey, Id, 1)
+  else
+    Result := Id + ' could not be installed. Install it from ' + Page + ', then run this again.';
+end;
+
+function InstallHelpers: String;
+var
+  Text: String;
+  Found, Needed: Int64;
+begin
+  Result := '';
+  if not FileExists(Usbipd) then
+    Result := InstallTool(UsbipdId, '', Usbipd, 'https://github.com/dorssel/usbipd-win/releases');
+  if Result <> '' then exit;
+  if not FileExists(Usbip) then begin
+    Result := InstallTool(UsbipId, '0.9.8.1', Usbip, 'https://github.com/vadimgrn/usbip-win2/releases');
+    exit;
+  end;
+  { Older versions can corrupt memory and crash Windows. }
+  if not Output(Usbip, '--version', Text) or not StrToVersion(Trim(Text), Found) or not StrToVersion('0.9.8.1', Needed) then
+    Result := 'The version of usbip-win2 could not be read. Uninstall it in Windows'' settings, restart, then run this again.'
+  else if ComparePackedVersion(Found, Needed) < 0 then
+    Result := 'usbip-win2 ' + Trim(Text) + ' is installed; it can crash Windows. Uninstall it in Windows'' settings, restart, then run this again.';
+end;
+
+function TakeOverMbox(const Exe: String): String;
+var
+  I, Status: Integer;
+begin
+  Result := '';
+  Status := Run(Exe, '--driver-status');
+  while Status = 1 do begin
+    if SuppressibleMsgBox('Plug in the Mbox 2 now, in the USB socket you want to keep using. Then click OK.', mbInformation, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
+      Result := 'The Mbox 2 has to be plugged in to install this.';
+      exit;
+    end;
+    Sleep(2000);
+    Status := Run(Exe, '--driver-status');
+  end;
+  if Status = 0 then exit;
+  if Run(Usbipd, 'bind --force --hardware-id 0dba:3000') <> 0 then begin
+    Result := 'usbipd could not take over the Mbox 2.';
+    exit;
+  end;
+  for I := 1 to 20 do begin
+    if Run(Exe, '--driver-status') = 0 then exit;
+    Sleep(1000);
+  end;
+  Result := 'The USB driver did not start. Unplug the Mbox 2, plug it into the same socket and run this again.';
+end;
+
+{ Before anything is copied, so a problem here leaves no half installation. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe, Dll: String;
+begin
+  WizardForm.PreparingLabel.Caption := 'Setting up the helper programs and the USB driver...';
+  WizardForm.PreparingLabel.Visible := True;
+  WizardForm.Refresh;
+  ExtractTemporaryFile('mbox2usbw.exe');
+  Exe := ExpandConstant('{tmp}\mbox2usbw.exe');
+  Result := InstallHelpers;
+  if Result <> '' then exit;
+  if Run(Exe, '--stop') <> 0 then begin
+    Result := 'The Mbox 2 program that is running now did not stop. Restart Windows and run this again.';
+    exit;
+  end;
+  Result := TakeOverMbox(Exe);
+  if Result <> '' then exit;
+  Dll := ExpandConstant('{app}\mbox2fullasio');
+  if FileExists(Dll + '.dll') then RenameFile(Dll + '.dll', Dll + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old');
+end;
+
+function CreateTask(const Name, Text, Trigger, Principal, Arguments, Settings: String): Boolean;
+var
+  FileName: String;
+begin
+  FileName := ExpandConstant('{tmp}\task.xml');
+  { Priority 4 is the normal one; Task Scheduler's default is below that. }
+  Result := SaveStringToFile(FileName,
+    '<?xml version="1.0"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
+    '<RegistrationInfo><Description>' + Text + '</Description></RegistrationInfo>' +
+    '<Triggers><' + Trigger + '><Enabled>true</Enabled></' + Trigger + '></Triggers>' +
+    '<Principals><Principal id="Author">' + Principal + '</Principal></Principals>' +
+    '<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>' +
+    '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>' + Settings + '<Priority>4</Priority></Settings>' +
+    '<Actions Context="Author"><Exec><Command>' + ExpandConstant('{app}\mbox2usbw.exe') + '</Command><Arguments>' + Arguments +
+    '</Arguments></Exec></Actions></Task>', False) and (Schtasks('/Create /F /TN "' + Name + '" /XML "' + FileName + '"') = 0);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  I: Integer;
+  Exe, Problem: String;
+begin
+  if CurStep <> ssPostInstall then exit;
+  Exe := ExpandConstant('{app}\mbox2usbw.exe');
+  WizardForm.StatusLabel.Caption := 'Connecting the Mbox 2...';
+  Problem := '';
+  if not CreateTask(RepairName, 'Starts the Mbox 2''s USB driver again if it failed while Windows was starting.', 'BootTrigger',
+      '<UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel>', '--repair', '<ExecutionTimeLimit>PT5M</ExecutionTimeLimit>') or
+     { S-1-5-32-545: whoever signs in. }
+     not CreateTask(TaskName, 'Shows the Mbox 2 to Windows as a standard USB sound and MIDI device.', 'LogonTrigger',
+      '<GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel>', '--auto',
+      '<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>') then
+    Problem := 'Windows did not accept the tasks that start the program.'
+  else if Run(Exe, '--repair') <> 0 then
+    Problem := 'The USB driver does not start. Unplug the Mbox 2, plug it into the same socket and run this again.'
+  else if Schtasks('/Run /TN "' + TaskName + '"') <> 0 then
+    Problem := 'The program did not start. Restart Windows.'
+  else begin
+    Problem := 'Windows doesn''t show the Mbox 2 yet. The reason is in the log: %LOCALAPPDATA%\Mbox2Usb\driver.log';
+    for I := 1 to 40 do begin
+      Sleep(1000);
+      if Run(Exe, '--virtual-present') = 0 then begin
+        Problem := '';
+        break;
+      end;
+    end;
+  end;
+  if Problem <> '' then SuppressibleMsgBox('The files are installed, but the Mbox 2 doesn''t work yet.'#13#10#13#10 + Problem, mbError, MB_OK, IDOK);
+end;
+
+{ Asks only about a helper that this installed. The answer to doubt is that it is in use. }
+procedure OfferToRemove(const Id, Name, FileName: String; InUse: Boolean);
+var
+  Installed: Cardinal;
+  Code: Integer;
+begin
+  if not FileExists(FileName) or not RegQueryDWordValue(HKLM, SettingsKey, Id, Installed) or InUse then begin
+    Log(Name + ' stays');
+    exit;
+  end;
+  if SuppressibleMsgBox(Name + ' was installed for the Mbox 2, and nothing else seems to use it. Remove it too?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+    Exec(ExpandConstant('{cmd}'), '/c winget uninstall --exact --id ' + Id, '', SW_SHOW, ewWaitUntilTerminated, Code);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Text: String;
+  Shared: TArrayOfString;
+  UsbipInUse, UsbipdInUse: Boolean;
+begin
+  if CurUninstallStep = usUninstall then begin
+    Run(ExpandConstant('{app}\mbox2usbw.exe'), '--stop');
+    Schtasks('/Delete /F /TN "' + TaskName + '"');
+    Schtasks('/Delete /F /TN "' + RepairName + '"');
+    if FileExists(Usbipd) and (Run(Usbipd, 'unbind --hardware-id 0dba:3000') <> 0) then
+      SuppressibleMsgBox('The Mbox 2 was not given back to its normal driver. With it plugged in, run this as administrator:'#13#10#13#10'usbipd unbind --hardware-id 0dba:3000', mbError, MB_OK, IDOK);
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Mbox2Usb');
+  end else if CurUninstallStep = usPostUninstall then begin
+    UsbipInUse := not Output(Usbip, 'port', Text) or (Pos('Port ', Text) > 0);
+    { usbipd keeps a key here for every device it shares. }
+    UsbipdInUse := not RegGetSubkeyNames(HKLM, 'SOFTWARE\usbipd-win\Devices', Shared) or (GetArrayLength(Shared) > 0);
+    OfferToRemove(UsbipId, 'usbip-win2', Usbip, UsbipInUse);
+    OfferToRemove(UsbipdId, 'usbipd-win', Usbipd, UsbipdInUse);
+    RegDeleteKeyIncludingSubkeys(HKLM, SettingsKey);
+  end;
+end;

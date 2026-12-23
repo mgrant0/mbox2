@@ -11,7 +11,7 @@ meanwhile. One program at a time can use the ASIO driver.
 
 ## Before you start
 - **Only the full-size Mbox 2** (the one with MIDI and S/PDIF sockets), with Avid's own firmware. Not the Mini, Micro or Pro.
-- 64-bit Windows 11 on an Intel or AMD processor (tested on 24H2). Nothing is written to the Mbox 2.
+- 64-bit Windows 11 (tested on 24H2, with an Intel or AMD processor). Nothing is written to the Mbox 2.
 - **Save your work first.** This uses two signed drivers from other open-source projects:
   [usbipd-win](https://github.com/dorssel/usbipd-win) and [usbip-win2](https://github.com/vadimgrn/usbip-win2). The second has
   had bugs that crash Windows. The installer picks the version and the program the mode that avoid the known ones, but a blue
@@ -19,12 +19,12 @@ meanwhile. One program at a time can use the ASIO driver.
 - Pro Tools and Avid's own driver can't use the Mbox 2 while this is installed.
 
 ## Install
-1. Plug the Mbox 2 into the USB socket you want to keep using.
-2. From an unpacked download: double-click `Install.cmd`. From the source code: open PowerShell in `src\mbox2usb` and run:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File install.ps1
-   ```
-3. Click Yes when Windows asks for administrator rights, and accept the licence terms of the two drivers if asked.
+There is no public download yet; [build the installer](../../README.md) first. `x64` in its name is for Intel and AMD, `arm64` for
+ARM PCs. **Nobody has tried the ARM one with a Mbox 2 yet.**
+1. Plug the Mbox 2 into the USB socket you want to keep using, and close your music programs.
+2. Run `Mbox2-Setup-....exe` and click Yes when Windows asks for administrator rights. It isn't signed, so Windows or your browser may
+   warn about it.
+3. If a window with text opens, it is installing one of the two drivers: accept their licence terms if asked.
 4. In Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**.
 
 It starts when you sign in, and reconnects after unplugging or sleep.
@@ -38,8 +38,5 @@ It starts when you sign in, and reconnects after unplugging or sleep.
 - **WSL or a virtual machine is using the Mbox 2:** only one program can have it at a time.
 
 ## Uninstall
-```powershell
-powershell -ExecutionPolicy Bypass -File "C:\Program Files\Mbox2Usb\uninstall.ps1"
-```
-It gives the Mbox 2 back to its normal driver. It offers to remove the two helper programs if they were installed along with
-this and nothing else seems to use them.
+In Windows' settings, under Apps, uninstall **Mbox 2 Open Driver**. It gives the Mbox 2 back to its normal driver. It offers to remove
+the two helper programs if they were installed along with this and nothing else seems to use them.

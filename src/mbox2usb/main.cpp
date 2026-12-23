@@ -1,6 +1,7 @@
 // mbox2usb: shows a full-size Mbox 2 (Avid firmware) to the computer as a standard USB device with playback, recording and MIDI.
 //   mbox2usb --auto        connects by itself, also after unplugging or sleep (auto.h); mbox2usb --stop ends that
 //   mbox2usb --repair      starts the Mbox 2's USB driver if Windows failed to (auto.h); needs administrator rights
+//   mbox2usb --driver-status | --virtual-present    for the installer (auto.h)
 //   mbox2usb [--port 3241] [--stats] [--high-speed] [--loopback [--record FILE] [--ppm N]]
 // --loopback leaves the Mbox 2 alone, to test the USB side: MIDI goes straight back, and playback is taken by a clock that
 // is N parts per million fast and written to FILE (raw, stereo, 24-bit little-endian). The computer records a count
@@ -56,6 +57,7 @@ int main(int argc, char** argv) {
   bool loopback = false, show = false, high_speed = false;
   const char* record = nullptr;
   double ppm = 0;
+  bool driver_status = false, virtual_present = false;
   bool automatic = false, stop = false, repair = false;
   int drop = 0;
   for (int i = 1; i < argc; ++i) {
@@ -65,6 +67,8 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--auto")) automatic = true;
     else if (!std::strcmp(argv[i], "--stop")) stop = true;
     else if (!std::strcmp(argv[i], "--repair")) repair = true;
+    else if (!std::strcmp(argv[i], "--driver-status")) driver_status = true;
+    else if (!std::strcmp(argv[i], "--virtual-present")) virtual_present = true;
     else if (!std::strcmp(argv[i], "--drop") && i + 1 < argc) drop = std::atoi(argv[++i]);  // auto.h, for tests
     else if (!std::strcmp(argv[i], "--port") && i + 1 < argc) port = std::atoi(argv[++i]);
     else if (!std::strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
@@ -82,9 +86,11 @@ int main(int argc, char** argv) {
   timeBeginPeriod(1);
   if (stop) return mbox2usb::StopAuto();
   if (repair) return mbox2usb::RepairDriver();
+  if (driver_status) return mbox2usb::DriverStatus();
+  if (virtual_present) return mbox2usb::VirtualPresent();
   if (automatic) return mbox2usb::RunAuto({port, loopback, drop});
 #else
-  if (stop || automatic || repair || drop) return 2;  // Windows only
+  if (stop || automatic || repair || drop || driver_status || virtual_present) return 2;  // Windows only
 #endif
 
   mbox2usb::Server server;

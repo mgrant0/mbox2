@@ -291,6 +291,17 @@ int RepairDriver() {
   return ok ? 0 : 2;
 }
 
+int DriverStatus() {
+  const probe::DeviceState state = probe::FindDevice();
+  return !state.present ? 1 : _stricmp(state.service.c_str(), "VBoxUSB") ? 2 : 0;
+}
+
+int VirtualPresent() {
+  ULONG size = 0;
+  // The size counts the empty string that ends the list.
+  return CM_Get_Device_ID_List_SizeW(&size, L"USB\\VID_1209&PID_0003", CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT) == CR_SUCCESS && size > 1 ? 0 : 1;
+}
+
 int StopAuto() {
   const HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, kStopEvent);
   if (!stop) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : 1;

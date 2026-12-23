@@ -12,16 +12,20 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | MIDI in and out | Works |
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
 | Low delay in music programs (ASIO, 64-bit programs) | Works; tried in Ableton Live 12 for a short time |
+| Windows on ARM | GitHub builds an installer; not tested with a Mbox 2 |
 | S/PDIF output | Works, same sound as the main outputs |
 | S/PDIF input, in ASIO programs | Built, but not tested with a real device yet |
 
 **[How to install it](docs/mbox2-full/INSTALL.md)**. There is no ready-made release yet, so you have to build it first, with Visual
-Studio 2022 or later (C++ workload):
+Studio 2022 or later (C++ workload) and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later:
 
 ```powershell
 cmake -S src/mbox2full -B build-full -A x64
 cmake --build build-full --config Release
+powershell -ExecutionPolicy Bypass -File src/mbox2usb/package.ps1 -Version test
 ```
+
+The installer is then in `build-full\package`.
 
 **How it works:** a small program talks to the Mbox 2 through VirtualBox's signed USB driver
 ([usbipd-win](https://github.com/dorssel/usbipd-win)) and shows Windows a standard USB audio and MIDI device through a signed virtual

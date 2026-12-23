@@ -1,5 +1,5 @@
-# Builds the programs and the download package. Every run keeps the package for a while under Actions; a tag like v0.1 also makes a
-# draft release with it, which only the owner sees until they publish it.
+# Builds the programs and the installers. Every run keeps the installers for a while under Actions; a tag like v0.1 also makes a
+# draft release with them, which only the owner sees until they publish it.
 name: Build
 on:
   push:
@@ -16,32 +16,75 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build
         run: |
-          cmake -S src/mbox2full -B build-full -A x64
-          if ($LASTEXITCODE) { exit 1 }
-          cmake --build build-full --config Release --parallel
+          foreach ($build in @('build-full', 'x64'), @('build-arm64', 'ARM64')) {
+            cmake -S src/mbox2full -B $build[0] -A $build[1]
+            if ($LASTEXITCODE) { exit 1 }
+            cmake --build $build[0] --config Release --parallel
+            if ($LASTEXITCODE) { exit 1 }
+          }
       # The other tests need a Mbox 2, or steadier timing than a shared build machine has.
       - name: Test the sample rate conversion
         run: build-full/Release/resampletest.exe
-      - name: Package
+      - name: Make the installers
         shell: powershell
-        run: ./src/mbox2usb/package.ps1 -Version '${{ github.ref_type == 'tag' && github.ref_name || github.sha }}'
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: |
+          ./src/mbox2usb/package.ps1 -Version $env:VERSION -Arch x64
+          ./src/mbox2usb/package.ps1 -Version $env:VERSION -Arch arm64
+          New-Item -ItemType Directory build-full/armtest | Out-Null
+          Copy-Item build-full/package/files-arm64/*.dll build-full/armtest
+          Copy-Item build-full/Release/asiotest.exe build-full/armtest/asiotest_x64.exe
+          Copy-Item build-arm64/Release/asiotest.exe build-full/armtest/asiotest_arm64.exe
+          Copy-Item build-arm64/Release/resampletest.exe build-full/armtest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: Mbox2-Windows
-          path: build-full/package/*.zip*
+          archive: false  # the installer itself, not in a zip
+          path: build-full/package/*-x64.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          archive: false
+          path: build-full/package/*-arm64.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: armtest
+          path: build-full/armtest
+          retention-days: 1
+  # Without a Mbox 2: that Intel and ARM music programs can both load the ASIO driver on an ARM PC.
+  arm:
+    needs: build
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: armtest
+      - name: Load the ASIO driver from both kinds of program
+        run: |
+          foreach ($arch in 'arm64', 'x64') {
+            $text = & "./asiotest_$arch.exe" --dll "$PWD\mbox2fullasio.dll" info 2>&1 | Out-String
+            "--- $arch"; $text
+            if ($text -match "can't load|no class factory|CreateInstance failed" -or $text -notmatch 'Mbox 2') { exit 1 }
+          }
+          exit 0
+      - name: Test the sample rate conversion
+        run: ./resampletest.exe
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, arm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
-          name: Mbox2-Windows
+          pattern: Mbox2-Setup-*
+          merge-multiple: true
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" *.zip* --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "Mbox 2 on Windows $TAG" --notes "Unpack the zip and run Install.cmd. Read README.txt first."
+        run: |
+          sha256sum *.exe > SHA256SUMS.txt
+          gh release create "$TAG" *.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "Mbox 2 on Windows $TAG" --notes "Most PCs need the x64 installer. The arm64 one is for ARM PCs and has not been tried with a Mbox 2 yet."

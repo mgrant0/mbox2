@@ -18,6 +18,27 @@ add_library(mbox2fullasio SHARED ${REPO}/src/asio/dll.cpp ${REPO}/src/asio/log.c
 target_compile_definitions(mbox2fullasio PRIVATE WIN32_LEAN_AND_MEAN)
 target_link_libraries(mbox2fullasio PRIVATE ole32 avrt winmm shell32 advapi32 user32)
 
+# On ARM, music programs are either ARM or emulated Intel ones, but the registry holds one ASIO driver for both. This one only
+# passes them on to mbox2fullasio_arm64.dll or mbox2fullasio_x64.dll next to it (an "ARM64X pure forwarder").
+if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+  set(FORWARD ${CMAKE_CURRENT_BINARY_DIR}/forward)
+  file(WRITE ${FORWARD}/empty.cpp "")
+  foreach(arch arm64 x64)
+    set(exports "EXPORTS\n")
+    foreach(name DllGetClassObject DllCanUnloadNow)
+      string(APPEND exports "    ${name} = mbox2fullasio_${arch}.${name} PRIVATE\n")
+    endforeach()
+    file(WRITE ${FORWARD}/${arch}.def "${exports}")
+  endforeach()
+  add_custom_command(OUTPUT ${FORWARD}/mbox2fullasio.dll WORKING_DIRECTORY ${FORWARD}
+    COMMAND ${CMAKE_CXX_COMPILER} /nologo /c /Zl /Foempty_arm64.obj empty.cpp
+    COMMAND ${CMAKE_CXX_COMPILER} /nologo /c /Zl /arm64EC /Foempty_x64.obj empty.cpp
+    COMMAND ${CMAKE_LINKER} /nologo /dll /noentry /nodefaultlib /machine:arm64x /defArm64Native:arm64.def /def:x64.def
+      empty_arm64.obj empty_x64.obj /out:mbox2fullasio.dll
+    DEPENDS ${FORWARD}/empty.cpp ${FORWARD}/arm64.def ${FORWARD}/x64.def VERBATIM)
+  add_custom_target(forward ALL DEPENDS ${FORWARD}/mbox2fullasio.dll)
+endif()
+
 # The virtual USB device (src/mbox2usb, see docs/mbox2-full/HANDOFF.md), on the same engine.
 set(USB ${REPO}/src/mbox2usb)
 add_library(mbox2usbparts OBJECT ${USB}/main.cpp ${USB}/auto.cpp ${USB}/server.cpp ${USB}/bridge.cpp ${USB}/share.cpp asio/engine.cpp ${REPO}/src/asio/log.cpp ${REPO}/src/mbox2probe/usb.cpp)

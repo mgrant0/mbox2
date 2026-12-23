@@ -141,9 +141,15 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   of uninstall.ps1 that offers to remove a helper. Windows records no dependencies, so it offers that only if install.ps1 installed
   the helper (HKLM\Software\Mbox2Usb) and no other device is shared (usbipd) or connected (usbip-win2) through it.
   usbipd's bind belongs to the USB socket; in another socket the installer has to run again.
-- Package: `src/mbox2usb/package.ps1` makes the zip users get; `.github/workflows/build.yml` runs it on every push (kept under Actions)
-  and for a tag `v*` makes a DRAFT release. Don't publish one while the device uses 1209:0003: pid.codes only allows that ID for
-  private tests. The programs aren't signed.
+- Installer since 2026-12-23: `src/mbox2usb/setup.iss` (Inno Setup) replaces install.ps1, uninstall.ps1 and the zip; the browser called
+  the zip dangerous, reason unknown. `package.ps1 -Arch x64|arm64` builds it; `.github/workflows/build.yml` runs that on every push (kept
+  under Actions) and for a tag `v*` makes a DRAFT release. Don't publish one while the device uses 1209:0003: pid.codes only allows that
+  ID for private tests. Nothing is signed.
+  - Full round on the owner's PC with /SILENT: install 15 s, uninstall leaves nothing, install, install over it. Then Windows sound, ASIO
+    and 500 MIDI notes each way fine. Untried: winget getting the helpers, the offer to remove them, the wizard's pages by hand,
+    replacing the ASIO driver while a program has it loaded (it is renamed first).
+  - ARM: the registry has one ASIO driver for ARM and emulated Intel programs, so mbox2fullasio.dll there is a pure forwarder to
+    mbox2fullasio_arm64.dll and _x64.dll (src/mbox2full/CMakeLists.txt). Built and load-tested only on GitHub.
 - The first ASIO driver was uninstalled from the owner's PC on 2026-12-22, at the owner's request.
 - By hand: start `mbox2usb.exe`, then `& "C:\Program Files\USBip\usbip.exe" -t 3241 attach -r 127.0.0.1 -b 1-1 --once
   --receive-mode low-latency`; to end, `usbip.exe detach -a` (all USB/IP devices) first, then stop mbox2usb.
