@@ -40,7 +40,12 @@
   to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). In the driver since 2026-12-23:
   - The ASIO host's rate decides (`Shared::wanted`); `Bridge::ChangeRate` closes and reopens the engine, about 0.2 s. 2 s after the music
     program lets go, or if it crashed, it goes back to 48000. Windows' device always stays at 48 kHz: `resample.h` converts both ways
-    (`resampletest`: errors 104 dB or more below the tone); during a change it gets silence, and MIDI sent then is lost.
+    (`resampletest`: errors 104 dB or more below the tone); during a change it gets silence.
+  - MIDI goes on during a change since 2026-12-23: `Engine::Restart` stops only the audio (`midigap.py`: every note arrives, both ways).
+    Before, the device was closed and opened again, and if a note came in meanwhile, MIDI input stayed dead until the next change.
+    Open(), at start and after unplugging, may still have that. Open question: once in about 120 changes all USB transfers stopped 0.7 s
+    after the change ("no USB transfers for 1 s") and the Mbox 2 reconnected by itself in 5 s; not reproduced, not seen in 84 changes
+    the old way.
   - Real Mbox 2: 7 s each at 256 and 64 with Windows playing and recording, no dropouts; all 8 reface notes at the right pitch; 1000 MIDI
     notes each way at 44.1; 12 changes in 10 s; a killed host. Windows' streams reported no break in any of it.
   - Round trip at 44.1: 13.4 ms at 64, 22.1 at 256, calculated from the 48 kHz measurement. Live 12 (2026-12-23): the owner played,

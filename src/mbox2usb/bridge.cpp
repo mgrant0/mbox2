@@ -86,7 +86,6 @@ void Bridge::ChangeMode(int mode) {
       }
     }
   });
-  engine_.Close();
   if (hz == mbox2::asio::kRate) {
     to_windows_.reset();
     from_windows_.reset();
@@ -96,7 +95,7 @@ void Bridge::ChangeMode(int mode) {
   }
   mode_ = mode;
   std::string error;
-  const bool ok = engine_.Open(kFrames, hz, spdif ? mbox2::asio::Clock::kSpdif : mbox2::asio::Clock::kInternal, this, this, &error);
+  const bool ok = engine_.Restart(hz, spdif ? mbox2::asio::Clock::kSpdif : mbox2::asio::Clock::kInternal, &error);
   done = true;
   filler.join();
   if (!ok || lost_) {

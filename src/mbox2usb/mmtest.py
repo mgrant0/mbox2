@@ -43,7 +43,12 @@ for _ in range(N):
 end = time.time() + 3
 while got.qsize() < N and time.time() < end: time.sleep(.02)
 time.sleep(.1); have = [got.get() for _ in range(got.qsize())]
-same = [m for _, m in have] == [m for _, m in sent]; d = sorted((b[0] - a[0]) * 1000 for a, b in zip(sent, have)) or [0]
+same = [m for _, m in have] == [m for _, m in sent]; d = []; k = 0
+for t, m in have:  # by content: a lost note must not make the others look late
+    j = k
+    while j < len(sent) and sent[j][1] != m: j += 1
+    if j < len(sent): d.append((t - sent[j][0]) * 1000); k = j + 1
+d = sorted(d) or [0]
 bad = not same or errors
 print(('FAIL  ' if bad else 'ok    ') + f'{FROM} -> {TO}: {len(have)} of {N} notes, {errors} errors, median {d[len(d) // 2]:.2f} ms, 95% {d[int(len(d) * .95) if len(d) > 1 else 0]:.2f}, max {d[-1]:.2f}', flush=True)
 if '--sysex' in sys.argv:

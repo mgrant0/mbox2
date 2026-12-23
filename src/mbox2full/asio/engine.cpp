@@ -85,35 +85,58 @@ bool Engine::Open(int frames, int hz, Clock clock, MidiSide* midi, Client* clien
   };
   if (!device_.Open(error)) return fail();
   if (!probe::StartMbox2(&device_, [](const std::string& line) { Log("%s", line.c_str()); }, error, hz)) return fail();
+  frames_ = frames;
+  client_ = client;
+  midi_ = midi;
+  if (!lock_ready_) InitializeCriticalSection(&lock_);
+  lock_ready_ = true;
+  ready_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (Stream(clock, error)) return true;
+  Close();
+  Log("open: %s", error->c_str());
+  return false;
+}
+
+bool Engine::Restart(int hz, Clock clock, std::string* error) {
+  if (!is_open()) return false;
+  keep_midi_ = quit_ = true;
+  thread_.join();
+  keep_midi_ = false;
+  bool ok = !lost_;
+  if (!ok) *error = failure_;
+  ok = ok && device_.SelectAlternate(kOutInterface, 0, error) && device_.SelectAlternate(kInInterface, 0, error) &&
+       (!spdif_ || device_.SelectAlternate(kSpdifInterface, 0, error));
+  if (ok) {
+    hz_ = hz;
+    nominal_ = hz / 1000;
+    probe::SetRate(&device_, [](const std::string& line) { Log("%s", line.c_str()); }, hz);
+    ok = Stream(clock, error);
+  }
+  if (!ok) Close();
+  return ok;
+}
+
+// The device is open, with all interfaces on alternate 0.
+bool Engine::Stream(Clock clock, std::string* error) {
   const bool follow = spdif_ = clock == Clock::kSpdif;
   Log("clock: %s", follow ? "S/PDIF input" : "internal");
   if (!device_.SelectAlternate(kOutInterface, kOutAlternate, error) ||
       (spdif_ && !device_.SelectAlternate(kSpdifInterface, kFollowSpdif, error)) ||
       !device_.SelectAlternate(kInInterface, follow ? kFollowSpdif : kInternalClock, error)) {
-    return fail();
+    return false;
   }
-  frames_ = frames;
-  client_ = client;
-  midi_ = midi;
-  queue_ms_ = QueueMs(frames);
+  queue_ms_ = QueueMs(frames_);
   quit_ = lost_ = streaming_ = false;
   running_ = false;
   position_ = 0;
   frames_this_second_ = measured_ = 0;
   packets_ = callbacks_ = dropped_ = added_ = gaps_ = late_ = 0;
   max_process_us_ = 0;
-  if (!lock_ready_) InitializeCriticalSection(&lock_);
-  lock_ready_ = true;
-  ready_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  ResetEvent(ready_);
   thread_ = std::thread([this] { Run(); });
   WaitForSingleObject(ready_, 5000);
-  if (!streaming_) {
-    Close();
-    *error = "The Mbox 2 didn't start streaming" + (failure_.empty() ? "" : ": " + failure_) + ".";
-    Log("open: %s", error->c_str());
-    return false;
-  }
-  return true;
+  if (!streaming_) *error = "The Mbox 2 didn't start streaming" + (failure_.empty() ? "" : ": " + failure_) + ".";
+  return streaming_;
 }
 
 void Engine::Start() {
@@ -144,6 +167,7 @@ void Engine::Close() {
     Log("closed after %llu ms: output ran dry %llu, packets left out %llu, added %llu, input packets lost %llu", s.periods,
         s.late_periods, s.input_dropped, s.input_realigns, s.capture_gaps);
   }
+  if (!midi_transfers_.empty()) Drain(false);  // Restart() failed with MIDI still going
   device_.Close();
   if (ready_) CloseHandle(ready_);
   ready_ = nullptr;
@@ -195,7 +219,7 @@ void Engine::Run() {
       if (status != ERROR_SUCCESS || transfer->urb.error || transfer->urb.packets[0].status) ++late_;
     }
   }
-  Drain();
+  Drain(keep_midi_ && ok);
   if (!ok) {
     lost_ = true;
     Log("stream stopped: %s", failure_.c_str());
@@ -240,18 +264,17 @@ bool Engine::Prime() {
       ++inputs_in_flight_;
     }
   }
-  midi_parser_ = {};
-  midi_out_ = nullptr;
-  midi_in_flight_ = midi_errors_ = 0;
-  midi_in_bytes_ = midi_out_bytes_ = 0;
-  if (midi_) {
-    transfers_.push_back(std::make_unique<probe::IsoTransfer>());
-    midi_out_ = transfers_.back().get();
+  if (midi_ && midi_transfers_.empty()) {
+    midi_parser_ = {};
+    midi_in_flight_ = midi_errors_ = 0;
+    midi_in_bytes_ = midi_out_bytes_ = 0;
+    midi_transfers_.push_back(std::make_unique<probe::IsoTransfer>());
+    midi_out_ = midi_transfers_.back().get();
     midi_out_->address = probe::kMidiOutEndpoint;
     for (int i = 0; i < kMidiReads; ++i) {
-      transfers_.push_back(std::make_unique<probe::IsoTransfer>());
-      transfers_.back()->address = probe::kMidiInEndpoint;
-      ReadMidi(transfers_.back().get());
+      midi_transfers_.push_back(std::make_unique<probe::IsoTransfer>());
+      midi_transfers_.back()->address = probe::kMidiInEndpoint;
+      ReadMidi(midi_transfers_.back().get());
     }
     midi_->Attach(true);
   }
@@ -454,11 +477,29 @@ void Engine::WriteMidi() {
   ++midi_in_flight_;
 }
 
-// Waits until the driver has let go of every transfer's buffer.
-void Engine::Drain() {
+// Waits until the driver has let go of every transfer's buffer, or only of the audio's.
+void Engine::Drain(bool keep_midi) {
   std::string ignored;
   DWORD status = 0;
-  if (midi_) {
+  auto audio = [&](DWORD timeout) {
+    while (inputs_in_flight_ + outputs_in_flight_ > 0) {
+      probe::IsoTransfer* transfer = device_.Wait(timeout, &status);
+      if (!transfer) return false;
+      if (transfer->address == probe::kMidiInEndpoint || transfer->address == probe::kMidiOutEndpoint) OnMidi(transfer, status == ERROR_SUCCESS && !transfer->urb.error);
+      else --(transfer->address & 0x80 ? inputs_in_flight_ : outputs_in_flight_);
+    }
+    return true;
+  };
+  if (keep_midi) {
+    if (audio(200)) {
+      transfers_.clear();
+      free_outputs_.clear();
+      return;
+    }
+    lost_ = true;
+    failure_ = "the audio didn't stop";
+  }
+  if (!midi_transfers_.empty()) {
     Log("MIDI: %llu bytes in, %llu out, %d USB errors, %d transfers waiting%s", midi_in_bytes_, midi_out_bytes_,
         midi_errors_, midi_in_flight_, midi_out_ ? "" : ", output stuck or busy");
     midi_->Attach(false);
@@ -475,10 +516,15 @@ void Engine::Drain() {
   }
   if (left > 0) {
     Log("%d transfers never finished", left);
-    for (auto& transfer : transfers_) static_cast<void>(transfer.release());  // still the driver's: leak, don't free
+    for (auto* list : {&transfers_, &midi_transfers_}) {
+      for (auto& transfer : *list) static_cast<void>(transfer.release());  // still the driver's: leak, don't free
+    }
   }
   transfers_.clear();
+  midi_transfers_.clear();
   free_outputs_.clear();
+  inputs_in_flight_ = outputs_in_flight_ = midi_in_flight_ = 0;
+  midi_out_ = nullptr;
 }
 
 }  // namespace mbox2::asio

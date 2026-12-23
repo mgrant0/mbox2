@@ -99,6 +99,9 @@ class Engine {
   // Starts the device and streams silence until Start(). Up to 5 s right after the device was plugged in.
   // The S/PDIF input is only open if the clock is kSpdif; hz should then be the rate of the device connected to it.
   bool Open(int frames, int hz, Clock clock, MidiSide* midi, Client* client, std::string* error);
+  // Another rate or clock, with the device left open: only the audio stops, and streams silence again until Start(). MIDI goes on.
+  // Opening the device again instead can leave its MIDI input dead until the next time, if notes arrive meanwhile. False: closed.
+  bool Restart(int hz, Clock clock, std::string* error);
   void Start();
   // On return, Process() is not running and won't be called again until Start().
   void Stop();
@@ -112,6 +115,7 @@ class Engine {
   Stats stats() const;
 
  private:
+  bool Stream(Clock clock, std::string* error);
   void Run();
   int QueueMs(int frames) const;
   bool Prime();
@@ -122,7 +126,7 @@ class Engine {
   bool Advance(const uint8_t* data, int frames);
   bool Align();
   void Block();
-  void Drain();
+  void Drain(bool keep_midi);
   bool ReadMidi(probe::IsoTransfer* transfer);
   void OnMidi(probe::IsoTransfer* transfer, bool ok);
   void WriteMidi();
@@ -136,6 +140,7 @@ class Engine {
 
   std::thread thread_;
   HANDLE ready_ = nullptr;
+  std::atomic<bool> keep_midi_{false};  // when quitting
   std::atomic<bool> quit_{false}, lost_{false}, streaming_{false};
   CRITICAL_SECTION lock_;  // held around Process(); Start() and Stop() take it
   bool lock_ready_ = false;
@@ -145,6 +150,7 @@ class Engine {
   // Engine thread only.
   std::vector<std::unique_ptr<probe::IsoTransfer>> transfers_;
   std::vector<probe::IsoTransfer*> free_outputs_;
+  std::vector<std::unique_ptr<probe::IsoTransfer>> midi_transfers_;  // empty: none started
   std::vector<uint8_t> input_, output_, block_out_;  // little-endian; input_ + output_ hold frames_ in total
   // S/PDIF input waiting for a buffer. Its packets have the same sizes as the analog ones but may be a millisecond or
   // two behind, so it starts with a little silence and is delayed by that much.
