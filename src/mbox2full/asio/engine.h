@@ -82,7 +82,17 @@ class Engine {
   bool Align();
   void Block();
   void Drain(bool keep_midi);
-  bool ReadMidi(probe::IsoTransfer* transfer);
+  struct MidiPipe {
+    uint8_t address;
+    int in_flight = 0;
+    int failures = 0;        // in a row
+    bool broken = false;     // to be cleared once nothing is in flight
+    int64_t retry_at = 0;    // QpcNanoseconds()
+    std::vector<probe::IsoTransfer*> idle;
+  };
+  void ReadMidi(probe::IsoTransfer* transfer);
+  void MidiFailed(MidiPipe* pipe, const std::string& error);
+  void MendMidi(MidiPipe* pipe);
   void OnMidi(probe::IsoTransfer* transfer, bool ok);
   void WriteMidi();
 
@@ -112,8 +122,9 @@ class Engine {
   std::vector<uint8_t> spdif_fifo_, spdif_block_;
   MidiSide* midi_ = nullptr;  // null: no MIDI
   probe::MidiParser midi_parser_;
-  probe::IsoTransfer* midi_out_ = nullptr;  // null while it is in flight: one at a time, so the device sets the pace
-  int midi_in_flight_ = 0, midi_errors_ = 0;
+  // Only one transfer goes out at a time, so the device sets the pace.
+  MidiPipe midi_in_pipe_{probe::kMidiInEndpoint}, midi_out_pipe_{probe::kMidiOutEndpoint};
+  int midi_errors_ = 0;  // altogether
   uint64_t midi_in_bytes_ = 0, midi_out_bytes_ = 0;
   std::string failure_;
   int inputs_in_flight_ = 0, outputs_in_flight_ = 0;

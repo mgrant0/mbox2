@@ -23,7 +23,8 @@ constexpr int kWarmupPackets = 20;  // the first packets may be empty while the 
 constexpr int kAlignWindow = 32;
 constexpr uint64_t kAlignLimit = 1000;  // Open() gives up waiting for the exact queue after this many packets
 constexpr int kMidiReads = 4;
-constexpr int kMidiErrors = 20;     // failed MIDI transfers before MIDI is given up
+constexpr int64_t kMidiRetry = 10'000'000, kMidiRetryMax = 1'000'000'000;  // ns; doubles with every failure in a row
+constexpr int64_t kMidiCalm = 3'000'000'000;  // ns without a failure that end the row, also if nobody played
 constexpr int kLostAfter = 50;      // failed packets in a row
 
 int64_t QpcNanoseconds() {
@@ -99,7 +100,8 @@ bool Engine::Open(int frames, int hz, Clock clock, MidiSide* midi, Client* clien
 
 bool Engine::Restart(int hz, Clock clock, std::string* error) {
   if (!is_open()) return false;
-  keep_midi_ = quit_ = true;
+  keep_midi_ = true;  // first: the thread looks at it once it has seen quit_
+  quit_ = true;
   thread_.join();
   keep_midi_ = false;
   bool ok = !lost_;
@@ -197,7 +199,11 @@ void Engine::Run() {
   if (mmcss) AvSetMmThreadPriority(mmcss, AVRT_PRIORITY_CRITICAL);
   bool ok = Prime();
   while (ok && !quit_) {
-    if (midi_) WriteMidi();
+    if (midi_) {
+      MendMidi(&midi_in_pipe_);
+      MendMidi(&midi_out_pipe_);
+      WriteMidi();
+    }
     DWORD status = 0;
     probe::IsoTransfer* transfer = device_.Wait(0, &status);
     if (!transfer) {
@@ -266,11 +272,13 @@ bool Engine::Prime() {
   }
   if (midi_ && midi_transfers_.empty()) {
     midi_parser_ = {};
-    midi_in_flight_ = midi_errors_ = 0;
+    midi_errors_ = 0;
+    midi_in_pipe_ = {probe::kMidiInEndpoint};
+    midi_out_pipe_ = {probe::kMidiOutEndpoint};
     midi_in_bytes_ = midi_out_bytes_ = 0;
     midi_transfers_.push_back(std::make_unique<probe::IsoTransfer>());
-    midi_out_ = midi_transfers_.back().get();
-    midi_out_->address = probe::kMidiOutEndpoint;
+    midi_transfers_.back()->address = probe::kMidiOutEndpoint;
+    midi_out_pipe_.idle.push_back(midi_transfers_.back().get());
     for (int i = 0; i < kMidiReads; ++i) {
       midi_transfers_.push_back(std::make_unique<probe::IsoTransfer>());
       midi_transfers_.back()->address = probe::kMidiInEndpoint;
@@ -430,51 +438,89 @@ void Engine::Block() {
   input_.erase(input_.begin(), input_.begin() + static_cast<std::ptrdiff_t>(block));
 }
 
-bool Engine::ReadMidi(probe::IsoTransfer* transfer) {
+void Engine::ReadMidi(probe::IsoTransfer* transfer) {
   std::string error;
-  if (!device_.SubmitPipe(transfer, probe::kInterrupt, probe::kMidiPacket, &error)) {
-    Log("MIDI in stopped: %s", error.c_str());
-    return false;
+  if (device_.SubmitPipe(transfer, probe::kInterrupt, probe::kMidiPacket, &error)) {
+    ++midi_in_pipe_.in_flight;
+    return;
   }
-  ++midi_in_flight_;
-  return true;
+  midi_in_pipe_.idle.push_back(transfer);
+  MidiFailed(&midi_in_pipe_, error);
+}
+
+// Its other transfers fail as well then, which is the same failure.
+void Engine::MidiFailed(MidiPipe* pipe, const std::string& error) {
+  ++midi_errors_;
+  if (pipe->broken) return;
+  pipe->broken = true;
+  const int64_t now = QpcNanoseconds();
+  if (now - pipe->retry_at > kMidiCalm) pipe->failures = 0;
+  pipe->retry_at = now + std::min(kMidiRetry << std::min(pipe->failures, 10), kMidiRetryMax);
+  const char* name = pipe == &midi_in_pipe_ ? "in" : "out";
+  if (++pipe->failures <= 3) Log("MIDI %s: %s; trying again", name, error.c_str());
+  std::string ignored;
+  if (pipe->in_flight) device_.Abort(pipe->address, &ignored);
+}
+
+void Engine::MendMidi(MidiPipe* pipe) {
+  if (!pipe->broken || pipe->in_flight || QpcNanoseconds() < pipe->retry_at) return;
+  pipe->broken = false;
+  std::string error;
+  if (!device_.Clear(pipe->address, &error)) {
+    MidiFailed(pipe, error);
+    return;
+  }
+  if (pipe != &midi_in_pipe_) return;  // WriteMidi() goes on
+  std::vector<probe::IsoTransfer*> idle;
+  idle.swap(pipe->idle);
+  for (probe::IsoTransfer* transfer : idle) {
+    if (pipe->broken) pipe->idle.push_back(transfer);
+    else ReadMidi(transfer);
+  }
 }
 
 void Engine::OnMidi(probe::IsoTransfer* transfer, bool ok) {
-  --midi_in_flight_;
-  if (!ok && ++midi_errors_ == kMidiErrors) Log("MIDI given up: USB error %u", transfer->urb.error);
-  if (transfer->address == probe::kMidiOutEndpoint) {
-    midi_out_ = transfer;
+  MidiPipe& pipe = transfer->address == probe::kMidiOutEndpoint ? midi_out_pipe_ : midi_in_pipe_;
+  --pipe.in_flight;
+  if (!ok) {
+    pipe.idle.push_back(transfer);
+    MidiFailed(&pipe, "USB error " + std::to_string(transfer->urb.error));
     return;
   }
-  if (ok) {
-    std::vector<uint8_t> bytes;
-    probe::UnpackMidi(transfer->data.data(), std::min<size_t>(static_cast<size_t>(transfer->urb.length), transfer->data.size()), &bytes);
-    if (!midi_in_bytes_ && !bytes.empty()) Log("first MIDI in");
-    midi_in_bytes_ += bytes.size();
-    for (uint8_t byte : bytes) {
-      midi_parser_.Feed(byte, [this](const uint8_t* message, size_t size) { midi_->PutIncoming(message, size); });
-    }
+  if (!pipe.broken) pipe.failures = 0;
+  if (&pipe == &midi_out_pipe_) {
+    pipe.idle.push_back(transfer);
+    return;
   }
-  if (midi_errors_ < kMidiErrors) ReadMidi(transfer);
+  std::vector<uint8_t> bytes;
+  probe::UnpackMidi(transfer->data.data(), std::min<size_t>(static_cast<size_t>(transfer->urb.length), transfer->data.size()), &bytes);
+  if (!midi_in_bytes_ && !bytes.empty()) Log("first MIDI in");
+  midi_in_bytes_ += bytes.size();
+  for (uint8_t byte : bytes) {
+    midi_parser_.Feed(byte, [this](const uint8_t* message, size_t size) { midi_->PutIncoming(message, size); });
+  }
+  if (pipe.broken) pipe.idle.push_back(transfer);
+  else ReadMidi(transfer);
 }
 
 void Engine::WriteMidi() {
-  if (!midi_out_ || midi_errors_ >= kMidiErrors) return;
+  MidiPipe& pipe = midi_out_pipe_;
+  if (pipe.broken || pipe.idle.empty()) return;
   uint8_t bytes[probe::kMidiPacket / 4 * 3];
   const size_t size = midi_->TakeOutgoing(bytes, sizeof bytes);
   if (!size) return;
   if (!midi_out_bytes_) Log("first MIDI out");
   midi_out_bytes_ += size;
-  midi_out_->data.clear();
-  probe::PackMidi(bytes, size, &midi_out_->data);
+  probe::IsoTransfer* const transfer = pipe.idle.back();
+  transfer->data.clear();
+  probe::PackMidi(bytes, size, &transfer->data);
   std::string error;
-  if (!device_.SubmitPipe(midi_out_, probe::kBulk, static_cast<uint32_t>(midi_out_->data.size()), &error)) {
-    ++midi_errors_;
+  if (!device_.SubmitPipe(transfer, probe::kBulk, static_cast<uint32_t>(transfer->data.size()), &error)) {
+    MidiFailed(&pipe, error);
     return;
   }
-  midi_out_ = nullptr;
-  ++midi_in_flight_;
+  pipe.idle.pop_back();
+  ++pipe.in_flight;
 }
 
 // Waits until the driver has let go of every transfer's buffer, or only of the audio's.
@@ -501,12 +547,12 @@ void Engine::Drain(bool keep_midi) {
   }
   if (!midi_transfers_.empty()) {
     Log("MIDI: %llu bytes in, %llu out, %d USB errors, %d transfers waiting%s", midi_in_bytes_, midi_out_bytes_,
-        midi_errors_, midi_in_flight_, midi_out_ ? "" : ", output stuck or busy");
+        midi_errors_, midi_in_pipe_.in_flight + midi_out_pipe_.in_flight, midi_out_pipe_.in_flight ? ", output stuck or busy" : "");
     midi_->Attach(false);
     device_.Abort(probe::kMidiInEndpoint, &ignored);  // a read only ends when something arrives
-    if (!midi_out_) device_.Abort(probe::kMidiOutEndpoint, &ignored);
+    if (midi_out_pipe_.in_flight) device_.Abort(probe::kMidiOutEndpoint, &ignored);
   }
-  int left = inputs_in_flight_ + outputs_in_flight_ + midi_in_flight_;
+  int left = inputs_in_flight_ + outputs_in_flight_ + midi_in_pipe_.in_flight + midi_out_pipe_.in_flight;
   while (left > 0 && device_.Wait(200, &status)) --left;
   if (left > 0) {
     device_.Abort(kInEndpoint, &ignored);
@@ -523,8 +569,9 @@ void Engine::Drain(bool keep_midi) {
   transfers_.clear();
   midi_transfers_.clear();
   free_outputs_.clear();
-  inputs_in_flight_ = outputs_in_flight_ = midi_in_flight_ = 0;
-  midi_out_ = nullptr;
+  inputs_in_flight_ = outputs_in_flight_ = 0;
+  midi_in_pipe_ = {probe::kMidiInEndpoint};
+  midi_out_pipe_ = {probe::kMidiOutEndpoint};
 }
 
 }  // namespace mbox2::asio

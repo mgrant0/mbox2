@@ -74,6 +74,8 @@ class Device {
   bool SetConfiguration(uint8_t value, std::string* error);
   bool SelectAlternate(uint8_t interface_number, uint8_t alternate, std::string* error);
   bool Abort(uint8_t address, std::string* error);
+  // After a failed transfer Windows refuses all others to that endpoint until this. None may be in flight there.
+  bool Clear(uint8_t address, std::string* error);
 
   // Isochronous transfers. Call from one thread: VBoxUSB assigns frame numbers in submission order.
   // For OUT the caller fills data and the packets' length and offset; for IN, Submit lays out packet_bytes each.

@@ -113,7 +113,7 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     in 2.9 ms, out 2.3 ms median). The owner heard the tone in the headphones. No blue screen in these few starts/stops.
   - Untried: hours of use, sleep, unplugging, Live, Memory Integrity on, total latency.
 - Recording, 2026-12-22 (IF4, analog 1 and 2, stereo, 24-bit, 48 kHz; the test ID is now 1209:0003): the Mbox 2's clock fills
-  the computer's transfers, always 48 frames per packet; up to 20 ms is kept while none waits, more counts as a gap.
+  the computer's transfers, 1 ms per packet; up to 20 ms is kept while none waits, more counts as a gap.
   - Linux (`linuxrec.py`, both speeds, clocks 0 and +-2000 ppm, alone and while playing): no frame missing.
   - Windows, loopback (`winrec count`): 5 s and 7 s bit for bit intact, also with `winplay pattern` at the same time.
   - Windows, real Mbox 2 (`winrec level`): 5 s and 9 s without a break, the second with a tone the owner heard and 1000 MIDI notes
@@ -127,6 +127,16 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     Windows' audio converted. UNTESTED: a real source, and that change of rate. Checked: `linuxrec.py` at both speeds; `winrec count` on
     both devices at once, bit for bit; real Mbox 2 with the loop cable: on and off by itself, ASIO at 44.1 with and without S/PDIF
     meanwhile, no breaks. Adding the interface made Windows create a new "Speakers (Mbox 2)" entry once; the default moved along.
+- After an outside review, 2026-12-23:
+  - Replies to the virtual USB port go out on a thread of their own (`Server::Write`). Before, a port that stopped reading stopped the
+    Mbox 2's audio for good. Now the connection ends after 3 s without progress, and `--auto` connects again. `stalltest.py` checks it.
+    In Windows shutdown() doesn't end a recv() that is waiting, hence `CancelIoEx`.
+  - A failed MIDI transfer: Windows then refuses the endpoint until it is cleared (`Device::Clear`). The engine aborts the rest, clears it
+    and goes on, for as long as it takes; before, MIDI ended after 20 errors. Checked with a build that broke it twice a second.
+  - ASIO programs and Windows are summed first and limited once; a driver that can't get the lock while connecting is refused; the
+    order of keep_midi_ and quit_; WSACleanup. `sharetest` checks the first two.
+  - Known, not done: checking the measured rate after a change; less allocating on the audio thread; an installer that undoes everything
+    if it fails halfway, and that leaves a binding alone that was there before; several Windows users at once.
 - 44.1 kHz for Windows' streams, 2026-12-23: each format has both rates, set per endpoint (class request SET_CUR). `Bridge::WindowsRate`
   picks the Mbox 2's: it changes only if no open stream wants the rate it has, and playback counts more than recording. Streams at the
   other rate go through a `Converter`. The last rate is kept (HKCU WindowsRate) for the next start. A change takes about 0.1 s; playback

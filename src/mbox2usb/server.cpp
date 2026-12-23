@@ -26,6 +26,8 @@ constexpr uint32_t kSubmit = 1, kUnlink = 2, kSubmitReply = 3, kUnlinkReply = 4;
 constexpr int32_t kStall = -32, kUnlinked = -104;  // Linux's EPIPE and ECONNRESET, whatever the system
 constexpr uint32_t kMaxTransfer = 1 << 20;
 constexpr size_t kMaxQueued = 256 * 1024;  // bytes for a computer that has stopped reading
+constexpr size_t kMaxOutgoing = 4 << 20;   // the same, for replies; then the connection ends
+constexpr int kSendTimeout = 3000;         // ms without the computer reading anything; then too
 constexpr char kBusId[] = "1-1";
 constexpr size_t kHeader = 48;
 constexpr uint32_t kMaxPackets = 1024;
@@ -45,6 +47,14 @@ void CloseSocket(std::intptr_t s) { close(static_cast<int>(s)); }
 constexpr int kBoth = SHUT_RDWR, kSendFlags = MSG_NOSIGNAL;
 int Raw(std::intptr_t s) { return static_cast<int>(s); }
 #endif
+
+// Ends a connection for both sides, and whatever a thread is doing with it.
+void Disconnect(std::intptr_t s) {
+  shutdown(Raw(s), kBoth);
+#ifdef _WIN32
+  CancelIoEx(reinterpret_cast<HANDLE>(s), nullptr);  // without this a recv() that is waiting goes on
+#endif
+}
 
 bool ReadAll(std::intptr_t s, void* data, size_t size) {
   char* at = static_cast<char*>(data);
@@ -119,6 +129,9 @@ bool Server::Start(uint16_t port, OnOut on_out, Log log, std::string* error) {
     *error = "port " + std::to_string(port) + " can't be used; is another copy running?";
     if (listener_ != -1) CloseSocket(listener_);
     listener_ = -1;
+#ifdef _WIN32
+    WSACleanup();
+#endif
     return false;
   }
   stop_ = false;
@@ -132,13 +145,16 @@ void Server::Stop() {
   shutdown(Raw(listener_), kBoth);
   CloseSocket(listener_);
   accept_.join();
-  for (auto& client : clients_) shutdown(Raw(client->socket), kBoth);
+  for (auto& client : clients_) Disconnect(client->socket);
   for (auto& client : clients_) {
     client->thread.join();
     CloseSocket(client->socket);
   }
   clients_.clear();
   listener_ = -1;
+#ifdef _WIN32
+  WSACleanup();
+#endif
 }
 
 void Server::Accept() {
@@ -159,6 +175,12 @@ void Server::Accept() {
     }
     const int on = 1;
     setsockopt(Raw(s), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
+#ifdef _WIN32
+    const DWORD timeout = kSendTimeout;
+#else
+    const timeval timeout{kSendTimeout / 1000, 0};
+#endif
+    setsockopt(Raw(s), SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof timeout);
     clients_.push_back(std::make_unique<Client>());
     Client* client = clients_.back().get();
     client->socket = s;
@@ -206,15 +228,48 @@ void Server::Serve(Client* client) {
   }
 }
 
+// Sends the replies of the attached connection, so nothing else has to wait for the computer.
+void Server::Write(std::intptr_t s) {
+#ifdef _WIN32
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+#endif
+  std::vector<uint8_t> batch;
+  while (true) {
+    {
+      std::unique_lock lock(mutex_);
+      to_write_.wait(lock, [this] { return socket_ == -1 || !outgoing_.empty(); });
+      if (socket_ == -1) return;
+      batch.clear();
+      batch.swap(outgoing_);  // two buffers taking turns: no new memory after a while
+    }
+    if (WriteAll(s, batch)) continue;
+    log_("the computer doesn't read any more");
+    Disconnect(s);  // Attached() ends
+    return;
+  }
+}
+
+void Server::Queue(const std::vector<uint8_t>& reply) {
+  if (socket_ == -1) return;
+  if (outgoing_.size() + reply.size() > kMaxOutgoing) {
+    Disconnect(socket_);
+    return;
+  }
+  outgoing_.insert(outgoing_.end(), reply.begin(), reply.end());
+  to_write_.notify_one();
+}
+
 void Server::Attached(std::intptr_t s) {
   {
     std::lock_guard lock(mutex_);
     socket_ = s;
+    outgoing_.clear();
     configuration_ = play_alternate_ = 0;
     play_rate_ = kDefaultRate;
     for (Record& record : records_) record.alternate = 0, record.rate = kDefaultRate;
   }
   log_("plugged in");
+  std::thread writer([this, s] { Write(s); });
   uint8_t h[kHeader];
   std::vector<uint8_t> data;
   while (ReadAll(s, h, sizeof h)) {
@@ -252,7 +307,7 @@ void Server::Attached(std::intptr_t s) {
       for (int i = 0; i < 3; ++i) Put32(&reply, 0);
       Put32(&reply, static_cast<uint32_t>(removed ? kUnlinked : 0));
       reply.resize(kHeader);
-      WriteAll(s, reply);
+      Queue(reply);
       continue;
     }
     if (command != kSubmit) {
@@ -318,8 +373,10 @@ void Server::Attached(std::intptr_t s) {
       Reply(sequence, kStall, 0, nullptr, 0);
     }
   }
-  std::lock_guard lock(mutex_);
+  Disconnect(s);
+  std::unique_lock lock(mutex_);
   socket_ = -1;
+  to_write_.notify_one();
   reads_.clear();
   held_.clear();
   to_computer_.clear();
@@ -332,6 +389,8 @@ void Server::Attached(std::intptr_t s) {
     record.transfers.clear();
     record.Reset();
   }
+  lock.unlock();
+  writer.join();
   log_("unplugged");
 }
 
@@ -405,7 +464,7 @@ void Server::Reply(uint32_t sequence, int32_t status, uint32_t actual, const uin
   Put32(&reply, actual);
   reply.resize(kHeader);
   if (size) reply.insert(reply.end(), data, data + size);
-  WriteAll(socket_, reply);  // if this fails, the connection's thread notices as well
+  Queue(reply);
 }
 
 void Server::Deliver() {
@@ -483,7 +542,7 @@ void Server::Pull(uint8_t* out, int frames) {
       reply.insert(reply.end(), &p.packets[i + 4], &p.packets[i + 4] + 4);  // sent
       Put32(&reply, 0);
     }
-    if (socket_ != -1) WriteAll(socket_, reply);
+    Queue(reply);
     playback_.pop_front();
     if (!want) break;
   }
@@ -562,7 +621,7 @@ void Server::DeliverRecording(Record* record) {
       Put32(&reply, 0);
     }
     record->stats.frames += r.bytes / kFrameBytes;
-    if (socket_ != -1) WriteAll(socket_, reply);
+    Queue(reply);
     record->transfers.pop_front();
   }
 }

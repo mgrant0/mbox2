@@ -20,6 +20,7 @@ constexpr DWORD kSelectInterface = Code(0x609);
 constexpr DWORD kSetConfig = Code(0x60A);
 constexpr DWORD kClaimDevice = Code(0x60B);
 constexpr DWORD kReleaseDevice = Code(0x60C);
+constexpr DWORD kClearEndpoint = Code(0x60E);
 constexpr DWORD kGetVersion = Code(0x60F);
 constexpr DWORD kAbortEndpoint = Code(0x610);
 constexpr uint32_t kDriverMajor = 5;
@@ -240,6 +241,10 @@ bool Device::SelectAlternate(uint8_t interface_number, uint8_t alternate, std::s
 
 bool Device::Abort(uint8_t address, std::string* error) {
   return Call(kAbortEndpoint, &address, 1, nullptr, 0, error);
+}
+
+bool Device::Clear(uint8_t address, std::string* error) {
+  return Call(kClearEndpoint, &address, 1, nullptr, 0, error);
 }
 
 bool Device::SubmitIn(IsoTransfer* transfer, uint16_t packet_bytes, int packets, std::string* error) {

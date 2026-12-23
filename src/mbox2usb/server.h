@@ -3,6 +3,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -100,9 +101,11 @@ class Server {
   void Accept();
   void Serve(Client* client);
   void Attached(std::intptr_t socket);
+  void Write(std::intptr_t socket);
   void Play(uint32_t sequence, uint32_t length, const std::vector<uint8_t>& data, std::vector<uint8_t> packets);
   bool Control(const uint8_t setup[8], const std::vector<uint8_t>& data, std::vector<uint8_t>* reply);
   // With mutex_ held.
+  void Queue(const std::vector<uint8_t>& reply);
   void Reply(uint32_t sequence, int32_t status, uint32_t actual, const uint8_t* data, size_t size);
   void Deliver();
   void PushTo(Record* record, const uint8_t* in, int frames);
@@ -117,8 +120,11 @@ class Server {
   std::function<void()> on_rate_;
   Log log_;
 
-  std::mutex mutex_;  // the attached connection: its socket for writing, and everything below
+  // The attached connection, and everything below. Never held while sending: the Mbox 2's audio waits for it.
+  std::mutex mutex_;
   std::intptr_t socket_ = -1;
+  std::vector<uint8_t> outgoing_;    // replies for the thread in Write()
+  std::condition_variable to_write_;
   std::deque<Urb> reads_;            // IN transfers waiting for MIDI
   std::deque<Urb> held_;             // OUT transfers finished once there is room
   std::deque<uint8_t> to_computer_;  // event packets

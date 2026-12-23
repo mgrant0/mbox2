@@ -83,7 +83,12 @@ int Link::OtherRate() {
 // Takes a free SharedClient, unless others use another rate. One driver at a time.
 bool Link::Claim(int mode, std::string* error) {
   const HANDLE lock = CreateMutexW(nullptr, FALSE, kSharedLock);
-  if (lock) WaitForSingleObject(lock, 2000);
+  // WAIT_ABANDONED: the program that had it crashed, and it is ours now.
+  if (const DWORD got = lock ? WaitForSingleObject(lock, 2000) : WAIT_FAILED; got != WAIT_OBJECT_0 && got != WAIT_ABANDONED) {
+    if (lock) CloseHandle(lock);
+    *error = "Another music program is just connecting to the Mbox 2. Try again.";
+    return false;
+  }
   const int other = OtherRate();
   if (other && other != ModeRate(mode)) {
     *error = std::string("Another music program uses the Mbox 2 at ") + (other == kRate ? "48" : "44.1") + " kHz. Choose the same sample rate here, or close it there.";
@@ -107,7 +112,8 @@ bool Link::Claim(int mode, std::string* error) {
       mine_->wanted = mode;
     }
   }
-  if (lock) ReleaseMutex(lock), CloseHandle(lock);
+  ReleaseMutex(lock);
+  CloseHandle(lock);
   return mine_ && tick_;
 }
 

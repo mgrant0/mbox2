@@ -29,12 +29,14 @@ int32_t Get(const uint8_t* p) { return static_cast<int32_t>(static_cast<uint32_t
 
 struct Host final : StreamClient {
   double load_ms = 0;
+  int32_t level = 0;  // sent instead of the input
   int64_t stall_at = -1, expected = 0, jumps = 0, wrong_spdif = 0;
   std::atomic<bool> lost{false};
   void Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t position, int64_t) override {
     if (position != expected) ++jumps;
     expected = position + frames;
     memcpy(output, input, static_cast<size_t>(frames) * kSharedFrameBytes);
+    for (int i = 0; level && i < frames * 2; ++i) Put(output + i * 3, level);
     for (int i = 0; spdif && i < frames; ++i) {  // S/PDIF belongs to the same frames
       const int32_t n = Get(input + i * 6);
       if (Get(spdif + i * 6) != (n ^ 0x2AAAAA) || Get(spdif + i * 6 + 3) != (n ^ 0x155555)) ++wrong_spdif;
@@ -175,6 +177,40 @@ bool Together() {
   return ok;
 }
 
+// Windows and one program are loud together, another one cancels that: only what is left at the end may be limited.
+bool Loud() {
+  constexpr int32_t kLoud = 6700000;
+  mbox2usb::Share share;
+  Link plus, minus;
+  Host up, down;
+  up.level = kLoud;
+  down.level = -kLoud;
+  std::string error;
+  if (!share.Start(0, 0, SharedMode(48000, false)) || !plus.Open(64, 48000, false, &up, &error) || !minus.Open(64, 48000, false, &down, &error)) {
+    printf("FAIL  loud programs: %s\n", error.c_str());
+    return false;
+  }
+  plus.Start();
+  minus.Start();
+  uint8_t none[kTurnBytes] = {}, output[kTurnBytes];
+  const auto run = [&](int32_t want) {
+    int right = 0;
+    for (int turn = 0; turn < 200; ++turn, Sleep(1)) {
+      for (int i = 0; i < kTurnBytes; i += 3) Put(output + i, kLoud);
+      share.Turn(none, nullptr, output, 0, 0, 48000);
+      bool all = true;
+      for (int i = 0; i < kTurnBytes; i += 3) all &= Get(output + i) == want;
+      right = all ? right + 1 : 0;  // once it has settled
+    }
+    return right > 100;
+  };
+  const bool cancelled = run(kLoud);
+  minus.Close();
+  const bool limited = run(0x7fffff);
+  printf("%s  loud programs that cancel each other\n%s  loud programs that don't\n", cancelled ? "ok  " : "FAIL", limited ? "ok  " : "FAIL");
+  return cancelled && limited;
+}
+
 // The program's side of a change of mode, as in bridge.cpp.
 bool Agree() {
   bool all = true;
@@ -224,6 +260,18 @@ bool Agree() {
   for (int i = 0; i < kSharedClients; ++i) many.push_back(std::make_unique<Link>()), all &= many.back()->Open(64, 48000, false, &ha, &error);
   check("eight at most", !a.Open(64, 48000, false, &hb, &error) && error.find("Too many") != std::string::npos);
   many.clear();
+  HANDLE taken = CreateEventW(nullptr, FALSE, FALSE, nullptr), let_go = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  std::thread other([&] {  // ends without giving the lock back, like a program that crashes
+    WaitForSingleObject(CreateMutexW(nullptr, FALSE, kSharedLock), INFINITE);
+    SetEvent(taken);
+    WaitForSingleObject(let_go, INFINITE);
+  });
+  WaitForSingleObject(taken, INFINITE);
+  check("while another one is connecting: refused", !a.Open(64, 48000, false, &ha, &error) && error.find("just connecting") != std::string::npos);
+  SetEvent(let_go);
+  other.join();
+  check("but not if that one crashed", a.Open(64, 48000, false, &ha, &error));
+  a.Close();
   quit = true;
   program.join();
   return all;
@@ -236,7 +284,7 @@ int main(int argc, char** argv) {
   SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
   bool ok = true;
   if (argc == 2) {  // `together`: only the programs together
-    ok = Together();
+    ok = Loud() && Together();
     return Agree() && ok ? 0 : 1;
   }
   if (argc == 4) {
@@ -252,6 +300,7 @@ int main(int argc, char** argv) {
   ok &= Case("buffer 128 with Windows' audio", 128, 0, false, 12345, false);
   ok &= Case("buffer 128, host stalls 200 ms", 128, 0, true, 0, true);
   ok &= Case("buffer 64, host stalls 200 ms", 64, 0, true, 0, true);
+  ok &= Loud();
   ok &= Together();
   ok &= Agree();
   return ok ? 0 : 1;

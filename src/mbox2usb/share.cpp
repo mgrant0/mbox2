@@ -9,11 +9,8 @@ using namespace mbox2::asio;
 
 int32_t Sample(const uint8_t* p) { return static_cast<int32_t>(static_cast<uint32_t>(p[0]) << 8 | static_cast<uint32_t>(p[1]) << 16 | static_cast<uint32_t>(p[2]) << 24) >> 8; }
 
-void Mix(uint8_t* to, const uint8_t* from, size_t bytes) {
-  for (size_t i = 0; i < bytes; i += 3) {
-    const int32_t sum = std::clamp(Sample(to + i) + Sample(from + i), -0x800000, 0x7fffff);
-    for (size_t b = 0; b < 3; ++b) to[i + b] = static_cast<uint8_t>(sum >> 8 * b);
-  }
+void Add(int32_t* to, const uint8_t* from, size_t bytes) {
+  for (size_t i = 0; i < bytes; i += 3) *to++ += Sample(from + i);
 }
 
 HANDLE CreateTick(int client) {
@@ -103,17 +100,25 @@ void Share::Turn(const uint8_t* input, const uint8_t* spdif, uint8_t* output, ui
   const int64_t position = shared_->position;
   SharedPieces(shared_->input, position, kSharedBlock, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, input + at, bytes); });
   if (spdif) SharedPieces(shared_->spdif, position, kSharedBlock, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, spdif + at, bytes); });
+  int32_t sum[kSharedBlock * 2];  // limited only at the end, when everything is in
+  bool mixed = false;
   for (int i = 0; i < kSharedClients; ++i) {
     SharedClient& client = shared_->clients[i];
     const int64_t end = std::min<int64_t>(client.out_end, position + kSharedBlock);
     const int64_t begin = std::max<int64_t>(client.out_begin, position);
     if (begin < end) {
-      uint8_t* to = output + (begin - position) * kSharedFrameBytes;
-      SharedPieces(client.output, begin, end - begin, [&](uint8_t* ring, size_t at, size_t bytes) { Mix(to + at, ring, bytes); });
+      if (!mixed) std::fill(std::begin(sum), std::end(sum), 0), Add(sum, output, kSharedBlock * kSharedFrameBytes);
+      mixed = true;
+      int32_t* const to = sum + (begin - position) * 2;
+      SharedPieces(client.output, begin, end - begin, [&](uint8_t* ring, size_t at, size_t bytes) { Add(to + at / 3, ring, bytes); });
     }
     const bool full = end == position + kSharedBlock && begin < end;
     if (had_output_[i] && !full && client.running) ++client.dry;
     had_output_[i] = full;
+  }
+  for (int i = 0; mixed && i < kSharedBlock * 2; ++i) {
+    const int32_t sample = std::clamp(sum[i], -0x800000, 0x7fffff);
+    for (int b = 0; b < 3; ++b) output[i * 3 + b] = static_cast<uint8_t>(sample >> 8 * b);
   }
   shared_->measured = static_cast<uint64_t>(measured);
   shared_->device_late = late;
