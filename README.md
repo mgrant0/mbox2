@@ -1,3 +1,5 @@
+<img width="2091" height="520" alt="digidesign-mbox-2" src="https://github.com/user-attachments/assets/67bf03da-0871-4319-bee7-fc42e4ed4838" />
+
 # Mbox 2 on modern Windows
 
 Makes a **full-size Digidesign Mbox 2** (the one with MIDI and S/PDIF sockets) work as a standard sound and MIDI device on
