@@ -42,8 +42,8 @@ flowchart TB
     vbox["<b>1. USB driver</b><br/>from VirtualBox, installed by usbipd-win"]
     ours["<b>2. Mbox 2 driver</b><br/>this project"]
     port["<b>3. Virtual USB port</b><br/>usbip-win2"]
-    win["Windows' own USB audio and MIDI drivers"]
-    asio["ASIO driver<br/>this project"]
+    win["Windows audio and MIDI"]
+    asio["<b>4. ASIO driver</b><br/>this project"]
     apps["Any Windows program"]
     daw["Music programs with ASIO"]
     mbox <-->|USB cable| vbox
@@ -64,9 +64,10 @@ Blue is this project; the rest comes from other projects and from Windows.
    standard USB audio and MIDI device. It runs as an ordinary program, not inside the Windows kernel like most drivers.
    It starts when you sign in, and Windows tells it when the Mbox 2 is plugged in or unplugged.
 3. **Virtual USB port:** the signed driver [usbip-win2](https://github.com/vadimgrn/usbip-win2) plugs that standard device into Windows, and
-   Windows' own drivers do the rest.
-
-For less delay, music programs can skip step 3 for their sound and use the ASIO driver. MIDI always goes through Windows.
+   Windows' own drivers do the rest. Every program can then use the Mbox 2 through Windows' built-in audio (WASAPI, DirectSound or MME)
+   and MIDI.
+4. **ASIO driver:** the direct way for music programs. If yours supports ASIO, use it: it has less delay (latency) than Windows' built-in
+   audio. MIDI goes through Windows either way.
 
 The code is in `src/mbox2usb`, on the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md), and
 the tests in [regress](regress/README.md).
