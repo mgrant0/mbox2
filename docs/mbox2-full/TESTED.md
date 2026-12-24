@@ -1,6 +1,6 @@
 # What it has been tested with
 
-Other versions may work too; nobody has told us yet. **Please add yours**, also if something didn't work.
+Other versions may work too; nobody has told us yet. **[Please tell us about yours](#tell-us-about-yours)**, also if something didn't work.
 
 | Windows | PC | Mbox 2 firmware | usbipd-win | usbip-win2 | This program | What was tried | Result | Who, when |
 |---|---|---|---|---|---|---|---|---|
@@ -9,6 +9,11 @@ Other versions may work too; nobody has told us yet. **Please add yours**, also 
 | 11 Home, build 26300 | Lenovo Yoga 9 15IMH5, Intel USB | 1.38 | not noted | 0.9.8.1 | test build, 24 December | Playing, recording and ASIO with test programs, 15 minutes, mostly under heavy load; uninstalling | Works; a few short dropouts under heavy load | mgrant0, December 2026 |
 
 usbip-win2 before 0.9.8.1 can crash Windows. The installer refuses it.
+
+## Small dropouts
+Very short ones can happen now and then, mostly while the PC is very busy. Other USB audio interfaces have them too: with the same heavy load on
+the same PC, a Focusrite Scarlett Solo with Focusrite's own driver also dropped out a few times at a buffer of 128. In that short test, neither
+lost anything at 256, so a larger buffer in your music program can help. [The numbers](#next-to-a-focusrite-scarlett-solo).
 
 ## Stress tests on three PCs
 On 24 December 2026, with silence playing, Windows recording and an ASIO test program at 48 kHz with a buffer of 128. Meanwhile network, disk,
@@ -42,17 +47,20 @@ On 24 December 2026, on the desktop above: a Scarlett Solo (4th Gen, Focusrite's
 - At 128 the Scarlett reports a round trip of 14.5 ms and the Mbox 2 20.4 ms, so the Scarlett has less in reserve. At 256 both are about 26 ms.
 - Just before, with the same load but without the Scarlett playing, the Mbox 2 lost 3 packets in one of two 45-second runs at 256.
 
-## Add a line
-1. Collect the versions. In PowerShell:
+## Tell us about yours
+1. Use the Mbox 2 for a while with your own programs, or run the [tests](../../regress/README.md).
+2. Collect the versions. In PowerShell:
    ```powershell
-   (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+   Get-CimInstance Win32_OperatingSystem | Format-List Caption, BuildNumber
+   Get-CimInstance Win32_ComputerSystem | Format-List Manufacturer, Model
    & "$env:ProgramFiles\usbipd-win\usbipd.exe" --version
    & "$env:ProgramFiles\USBip\usbip.exe" --version
-   Select-String 'firmware' $env:LOCALAPPDATA\Mbox2Usb\driver.log | Select-Object -Last 1
+   Select-String 'firmware' $env:LOCALAPPDATA\Mbox2Usb\driver.log | Select-Object -Last 1 -ExpandProperty Line
    ```
-   This program's version is in the installer's file name, and in Windows' settings under Apps.
-2. Use the Mbox 2 for a while with your own programs, or run the [tests](../../regress/README.md).
-3. On GitHub, open this page, click the pencil, add your line to the table and propose the change. That makes a pull request. Name the
-   music programs you used, and say what didn't work.
+3. **[Open an issue](https://github.com/mgrant0/mbox2/issues/new?title=Tested%20on%20my%20PC)** on GitHub (you need to be signed in) with:
+   - what the commands printed. Leave out anything you'd rather not make public
+   - this program's version: it's in the installer's file name, and in Windows' settings under Apps
+   - what you tried: playing, recording, MIDI, S/PDIF, and which music programs, with their buffer size and sample rate
+   - what worked and what didn't
 
-A new line for the same PC is welcome when something in it changes, such as a new Windows version.
+We'll add it to the table. Please open a new issue when something changes on the same PC, such as a new Windows version.
