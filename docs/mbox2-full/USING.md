@@ -50,7 +50,7 @@ clock in a circle, which disturbs all its sound.
   ```
 - **Sound drops out:** lines with "closed after" in that log say how often the output ran dry and how much input was lost since the Mbox 2
   was opened. In a music program, try a larger buffer first. If it still happens, a larger safety margin can help, at the cost of as many
-  milliseconds more delay. This sets 10 instead of 6 (20 at most); sign out and in again afterwards:
+  milliseconds more delay. To set 10 instead of 6 (20 at most), run this in PowerShell, then unplug the Mbox 2 and plug it in again:
   ```powershell
   New-Item HKCU:\Software\Mbox2Usb -ErrorAction SilentlyContinue; Set-ItemProperty HKCU:\Software\Mbox2Usb SafetyMs 10 -Type DWord
   ```
