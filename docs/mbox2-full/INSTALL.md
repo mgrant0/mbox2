@@ -18,7 +18,7 @@ must all use the same sample rate: the first one decides.
   [usbipd-win](https://github.com/dorssel/usbipd-win) and [usbip-win2](https://github.com/vadimgrn/usbip-win2). The second has
   had bugs that crash Windows. The installer picks the version and the program the mode that avoid the known ones, but a blue
   screen remains possible.
-- Pro Tools and Avid's own driver can't use the Mbox 2 while this is installed.
+- Pro Tools and Avid's own driver can't use the Mbox 2 while this is installed. There's no need to uninstall them.
 
 ## Install
 [Download the installer or build it yourself](../../README.md#how-to-install-it). `x64` in its name is for Intel and AMD, `arm64` for ARM
