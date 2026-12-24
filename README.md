@@ -35,7 +35,7 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 There is no official release yet, only test builds, which GitHub makes for both Intel/AMD and ARM PCs. This is the newest one, from 24 December 2026:
 
 1. Sign in to GitHub; it doesn't give these files to visitors.
-2. Open **[the newest test build](https://github.com/mgrant0/mbox2/actions/runs/51599370185)** and scroll down to **Artifacts**.
+2. Open **[the newest test build](https://github.com/mgrant0/mbox2/actions/runs/51607575197)** and scroll down to **Artifacts**.
 3. Click the file that ends in **`x64.exe`** for an Intel or AMD PC, or in **`arm64.exe`** for an ARM PC.
 4. Run it.
 
