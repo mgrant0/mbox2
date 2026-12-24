@@ -31,17 +31,21 @@ powershell -ExecutionPolicy Bypass -File src/mbox2usb/package.ps1 -Version test
 This makes the installer, `Mbox2-Setup-test-x64.exe` in `build-full\package`. The `build-x86` lines make the ASIO driver for 32-bit programs.
 For ARM, `.github/workflows/build.yml` shows the extra steps.
 
-## 3. Install what you built
-1. Plug in the Mbox 2 to a USB port, close your music programs and start the installer:
+## 3. Installation
+1. Close any open music programs.
+2. Plug the Mbox 2 into a USB port.
+3. Start the installer:
    ```powershell
    .\build-full\package\Mbox2-Setup-test-x64.exe
    ```
-2. Click Yes when Windows asks for administrator rights.
-3. If a window with text opens, it is installing one of the two drivers: accept their licence terms if asked.
-4. If you want to use it directly with Windows, in the Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**.
-5. In a music program, I recommend the ASIO driver Mbox 2. Windows' built-in audio (WASAPI) also works, but has more latency.
+4. Click Yes when Windows asks for administrator rights.
+5. If a window with text opens, it is installing one or both of the two drivers: accept their licence terms if asked.
 
-**Next:** [using it](USING.md), with sample rates, S/PDIF and what to do if something doesn't work.
+## 4. Using It
+1. If you want to use it directly with Windows, in the Windows' sound settings, choose **Speakers (Mbox 2)** as the output and/or **Line (Mbox 2)** as the input. Line is whatever is plugged into inputs 1 and 2, including microphones.
+2. In a music program, I recommend the ASIO driver **Mbox 2**. Windows' built-in audio (WASAPI) also works, but has more latency.
+
+**Next:** [more about using it](USING.md), with sample rates, S/PDIF and what to do if something doesn't work.
 
 ## Update
 In the `mbox2` folder, run `git pull`, then the build commands from the first `cmake` on, and start the new installer. You don't have to

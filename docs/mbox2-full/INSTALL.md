@@ -28,10 +28,10 @@ GitHub deletes test builds after about three months. If the files are gone, plea
 5. If a window with text opens, it is installing one or both of the two drivers: accept their licence terms if asked.
 
 ## 3. Using It
-1. If you want to use it directly with Windows, in the Windows' sound settings, choose Speakers (Mbox 2) as the output and/or Line (Mbox 2) as the input. Line is whatever is plugged into inputs 1 and 2, including microphones.
-2. In a music program, I recommend the ASIO driver Mbox 2. Windows' built-in audio (WASAPI) also works, but has more latency.
+1. If you want to use it directly with Windows, in the Windows' sound settings, choose **Speakers (Mbox 2)** as the output and/or **Line (Mbox 2)** as the input. Line is whatever is plugged into inputs 1 and 2, including microphones.
+2. In a music program, I recommend the ASIO driver **Mbox 2**. Windows' built-in audio (WASAPI) also works, but has more latency.
 
-**Next:** [using it](USING.md), with sample rates, S/PDIF and what to do if something doesn't work.
+**Next:** [more about using it](USING.md), with sample rates, S/PDIF and what to do if something doesn't work.
 
 ## Update
 Close your music programs, then download and run the newest installer. You don't have to uninstall the old version first.
