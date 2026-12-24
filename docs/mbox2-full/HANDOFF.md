@@ -34,7 +34,10 @@
     disturbed too. So a loop can't show clean S/PDIF input; the last sample held at each loss matched the test tone.
   - The driver has S/PDIF in as inputs 3 and 4, off by default: ClockSource in HKCU (0 own, 1 S/PDIF), the driver's
     panel, or ASIO setClockSource. IF4 now runs on alternate 3 by default; the latency was measured on 2, not since.
-  - Untested: S/PDIF in from a real source.
+  - Real source, 2026-12-24 (laptop, `cee4486`; two CDs in a Sony Blu-ray player, 44.1 kHz, 16-bit): locked at 44099.9 to 44100.0 Hz, no
+    lost packets. Two takes of a track are bit-identical for 92 s, with the other CD for the 40 s they share (the player had started one
+    of them 53 s later in the track). ASIO and Windows bit-identical in all four takes. Windows alone: it went from 48000 to 44100 by itself
+    2.9 s after the input came on; until then the recording is unusable. Untested: a source at 48 kHz, losing the signal and getting it back.
 - 44.1 kHz works on this unit (2026-12-23, `mbox2probe both --in 4 --alts 43 --start-rate 44100 --rates 03:44100,85:44100`, own clock):
   44.098 frames/ms in, feedback 44.097, no errors, noise as at 48 kHz; asking at startup or after selecting both do it, and it goes back
   to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). In the driver since 2026-12-23:
@@ -124,7 +127,7 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - S/PDIF in is a second recording device since 2026-12-23 (interface 4, endpoint 84, "SPDIF Interface (Mbox 2)"). `Bridge::WatchMode`
     switches the Mbox 2 to S/PDIF while the computer records from it, unless an ASIO driver is connected: then that decides, and Windows
     gets silence if it is off there. If the source measures as the other rate (within 1%) for 2 s, the Mbox 2 is set to that rate and
-    Windows' audio converted. UNTESTED: a real source, and that change of rate. Checked: `linuxrec.py` at both speeds; `winrec count` on
+    Windows' audio converted. A real source and that change of rate worked on 2026-12-24. Checked: `linuxrec.py` at both speeds; `winrec count` on
     both devices at once, bit for bit; real Mbox 2 with the loop cable: on and off by itself, ASIO at 44.1 with and without S/PDIF
     meanwhile, no breaks. Adding the interface made Windows create a new "Speakers (Mbox 2)" entry once; the default moved along.
 - Tests are in `regress/` since 2026-12-23 (all `.py` files named here); `regress/run.py` runs them, `regress/stress.py` is for hours.
@@ -210,7 +213,7 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     registry). The program stays 64-bit; `shared.h` asserts the common layout. Checked: `sharetest` as 32-bit, and 32-bit `asiotest` on the
     real Mbox 2 at 44.1/256, 48/64 and 44.1/64 without a dropout. Untried in a real 32-bit music program.
   - S/PDIF in is inputs 3 and 4 since 2026-12-23, off by default: Hardware Setup, or ASIO clock source 1. The Mbox 2 then follows that
-    device's clock; the menu shows the rate it really runs at. UNTESTED WITH A REAL SOURCE: the owner has none. Checked: `sharetest`
+    device's clock; the menu shows the rate it really runs at. Worked with a real source on 2026-12-24. Checked: `sharetest`
     (inputs 3 and 4 belong to the same frames as 1 and 2), and switching on and off on the Mbox 2 with a loop cable, Windows playing. The
     loop gives an unsteady clock (47662 Hz) and full-scale bursts on inputs 3 and 4, as before; afterwards 48 kHz was clean again.
   - Reported round trip since 2026-12-24: 17.7 ms at 64, 20.4 at 128, 25.7 at 256 (5 ms more than before, for the reasons below). Calculated from

@@ -37,6 +37,8 @@ The S/PDIF input is normally off. How it is switched on depends on whether an AS
 
 While the input is on, the whole Mbox 2 follows the clock of the device connected to it, so all sound stops for a moment when it switches
 on or off. Set that device to 44.1 or 48 kHz.
+When only Windows programs are open, the driver needs about 3 seconds to notice that the device runs at the other rate, and the sound from
+those seconds can't be used. So start recording a few seconds before you press play.
 
 Connecting the Mbox 2's own S/PDIF output to its S/PDIF input isn't recommended. With the input on, the Mbox 2 would be following its own
 clock in a circle, which disturbs all its sound.
