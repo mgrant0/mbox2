@@ -38,4 +38,3 @@ on or off. Set that device to 44.1 or 48 kHz. Don't connect the Mbox 2's own S/P
   ```powershell
   New-Item HKCU:\Software\Mbox2Usb -ErrorAction SilentlyContinue; Set-ItemProperty HKCU:\Software\Mbox2Usb SafetyMs 10 -Type DWord
   ```
-- **WSL or a virtual machine is using the Mbox 2:** only one program can have it at a time.
