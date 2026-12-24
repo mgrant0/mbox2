@@ -27,6 +27,21 @@ length of USB transfer. The numbers are lost recording packets + lost playback t
 - The laptops had about 9 minutes each. The load program isn't in this repository.
 - The cause and the fix are in [HANDOFF.md](HANDOFF.md), under "Lost sound".
 
+## Next to a Focusrite Scarlett Solo
+On 24 December 2026, on the desktop above: a Scarlett Solo (4th Gen, Focusrite's ASIO driver) and the Mbox 2 (`b9f70ac`) playing at the same time at
+48 kHz, under the same heavy load.
+
+| Buffer | Scarlett: moments with a dropout | Mbox 2: lost packets |
+|---|---|---|
+| 128, no load, 45 s | 0 | 0 |
+| 128, heavy load, 2 x 45 s | 5 | 3 |
+| 256, heavy load, 2 x 45 s | 0 | 0 |
+
+- This isn't a ranking: it's short, and the two are counted differently. The Scarlett's sound was checked through its loopback; the Mbox 2's
+  losses are the ones its driver counted.
+- At 128 the Scarlett reports a round trip of 14.5 ms and the Mbox 2 20.4 ms, so the Scarlett has less in reserve. At 256 both are about 26 ms.
+- Just before, with the same load but without the Scarlett playing, the Mbox 2 lost 3 packets in one of two 45-second runs at 256.
+
 ## Add a line
 1. Collect the versions. In PowerShell:
    ```powershell

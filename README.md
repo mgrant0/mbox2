@@ -22,6 +22,11 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 - [ ] S/PDIF input, with a digital source connected
 - [ ] Windows on ARM
 
+**Small dropouts:** very short ones can happen now and then, mostly while the PC is very busy. Other USB audio interfaces have them too: with
+the same heavy load on the same PC, a Focusrite Scarlett Solo with Focusrite's own driver also dropped out a few times at a buffer of 128. In
+that short test, neither lost anything at 256, so a larger buffer in your music program can help.
+[The numbers](docs/mbox2-full/TESTED.md#next-to-a-focusrite-scarlett-solo).
+
 **[What it has been tested with](docs/mbox2-full/TESTED.md)** lists the versions known to work. Please add yours.
 
 **[ChatGPT/Codex's independent review](CODEX-ANALYSIS.md)** of the design and the code, from 23 December 2026.
