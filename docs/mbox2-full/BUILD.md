@@ -1,9 +1,10 @@
 # Build it from source
 
 ## Before you start
-- **Only the full-size Mbox 2** (the one with MIDI and S/PDIF sockets), with Avid's own firmware. Not the Mini, Micro or Pro.
-- 64-bit Windows 11. Nothing is written to the Mbox 2.
-- **Save your work first.** This uses two signed drivers from other open-source projects:
+- **Only the full-size Mbox 2** is supported at this time (the one with MIDI and S/PDIF sockets pictured in the README.md), with Avid's own firmware. Not the Mini, Micro or Pro.
+- 64-bit Windows 11.
+- Nothing is written to the Mbox 2, this does not install any firmware in the Mbox 2.
+- This installs two signed drivers from other open-source projects:
   [usbipd-win](https://github.com/dorssel/usbipd-win) and [usbip-win2](https://github.com/vadimgrn/usbip-win2). The second has
   had bugs that crash Windows. The installer picks the version and the program the mode that avoid the known ones, but a blue
   screen remains possible.
@@ -31,16 +32,14 @@ This makes the installer, `Mbox2-Setup-test-x64.exe` in `build-full\package`. Th
 For ARM, `.github/workflows/build.yml` shows the extra steps.
 
 ## 3. Install what you built
-1. Plug in the Mbox 2, close your music programs and start the installer:
+1. Plug in the Mbox 2 to a USB port, close your music programs and start the installer:
    ```powershell
    .\build-full\package\Mbox2-Setup-test-x64.exe
    ```
 2. Click Yes when Windows asks for administrator rights.
 3. If a window with text opens, it is installing one of the two drivers: accept their licence terms if asked.
-4. In Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**. In a music program, choose the ASIO driver **Mbox 2**.
-
-It starts when you sign in, and reconnects after unplugging or sleep. You can move the Mbox 2 to another USB socket: the first time in a new
-one takes a few seconds longer.
+4. If you want to use it directly with Windows, in the Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**.
+5. In a music program, I recommend the ASIO driver Mbox 2. Windows' built-in audio (WASAPI) also works, but has more latency.
 
 **Next:** [using it](USING.md), with sample rates, S/PDIF and what to do if something doesn't work.
 

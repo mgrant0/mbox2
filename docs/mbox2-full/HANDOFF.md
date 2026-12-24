@@ -130,7 +130,7 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
 - Tests are in `regress/` since 2026-12-23 (all `.py` files named here); `regress/run.py` runs them, `regress/stress.py` is for hours.
 - driver.log becomes driver.old.log at 2 MB.
 - The build workflow's `link` job puts the newest good build of main into INSTALL.md, as a commit of its own: pull before pushing. After the
-  first release, link to releases/latest instead and remove the job.
+  first release, link to releases/latest instead and remove the job. It also runs on the 3rd of every month, because GitHub deletes the installers after 90 days.
 - INSTALL.md and BUILD.md are each complete on purpose, so readers don't jump between pages: change shared parts (risks, install steps,
   uninstall) in both. What comes after installing is in USING.md.
 - After an outside review, 2026-12-23:
