@@ -3,7 +3,7 @@ EXPERIMENTAL. Only for the full-size Digidesign Mbox 2, the one with MIDI and S/
 Before you continue:
 
 - Save your work and close your music programs.
-- Plug the Mbox 2 into the USB socket you want to keep using.
+- Plug in the Mbox 2. You can move it to another USB socket later.
 
 This uses two drivers from other projects, usbipd-win and usbip-win2. If they are missing, they are downloaded and installed with winget, Windows' own package manager. A crash of Windows (blue screen) is unlikely but possible.
 

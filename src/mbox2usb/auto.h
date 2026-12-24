@@ -16,6 +16,10 @@ int StopAuto();  // 0 once it has ended or if none was running
 // for VBoxUSBMon, which usbipd's service starts, and starts the Mbox 2's driver again. Needs administrator rights; the installer
 // has it run at every start. 0 if the driver runs or there is no Mbox 2.
 int RepairDriver();
+// Windows ties a USB driver to the socket, because the Mbox 2 has no serial number. This gives the Mbox 2 the VirtualBox USB driver in
+// the socket it is in now. Needs administrator rights: the installer makes a task for it that RunAuto() may start. 0 if it has the driver
+// or there is no Mbox 2.
+int SetUpSocket();
 // For the installer, as exit codes.
 int DriverStatus();     // 0: the Mbox 2 has the VirtualBox USB driver; 1: no Mbox 2; 2: it has another driver
 int VirtualPresent();   // 0: Windows has the virtual device

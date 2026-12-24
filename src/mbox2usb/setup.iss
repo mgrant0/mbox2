@@ -1,9 +1,9 @@
 ; The installer for users: build-full\package\Mbox2-Setup-VERSION-ARCH.exe, made by package.ps1 with Inno Setup 6.7 or later.
 ;   1. Installs what is missing, with winget: usbipd-win (it brings VirtualBox's signed USB driver) and usbip-win2 0.9.8.1 (a signed
 ;      virtual USB port).
-;   2. Puts the VirtualBox USB driver on the Mbox 2. Windows ties that to the USB socket: after moving the Mbox 2 to another one,
-;      run the installer again.
-;   3. Installs the program and has Task Scheduler start it at every sign-in, without administrator rights. A second task runs for
+;   2. Puts the VirtualBox USB driver on the Mbox 2. Windows ties that to the USB socket, so a task with system rights does the same
+;      in another one when the program asks for it.
+;   3. Installs the program and has Task Scheduler start it at every sign-in, without administrator rights. Another task runs for
 ;      a moment, with system rights, when Windows starts: Windows loads the USB driver too early then, and this starts it again.
 ;   4. Registers the ASIO driver "Mbox 2", for 64-bit and 32-bit programs.
 ; Nothing is written to the Mbox 2. Uninstalling undoes all of it, and offers to remove a helper only if this installed it and
@@ -73,6 +73,7 @@ Type: filesandordirs; Name: "{localappdata}\Mbox2Usb"
 const
   TaskName = 'Mbox 2 Open Driver';
   RepairName = 'Mbox 2 Open Driver startup';
+  SocketName = 'Mbox 2 Open Driver socket';  { auto.cpp starts it by this name }
   SettingsKey = 'SOFTWARE\Mbox2Usb';  { which helper programs were installed here }
   UsbipdId = 'dorssel.usbipd-win';
   UsbipId = 'vadimgrn.usbip-win2';
@@ -159,7 +160,7 @@ begin
   Result := '';
   Status := Run(Exe, '--driver-status');
   while Status = 1 do begin
-    if SuppressibleMsgBox('Plug in the Mbox 2 now, in the USB socket you want to keep using. Then click OK.', mbInformation, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
+    if SuppressibleMsgBox('Plug in the Mbox 2 now. Then click OK.', mbInformation, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
       Result := 'The Mbox 2 has to be plugged in to install this.';
       exit;
     end;
@@ -206,16 +207,21 @@ begin
   end;
 end;
 
+{ Without a trigger the task only runs when asked, and every user may ask. That is harmless: it always does the same one thing. }
 function CreateTask(const Name, Text, Trigger, Principal, Arguments, Settings: String): Boolean;
 var
-  FileName: String;
+  FileName, Triggers, Access: String;
 begin
   FileName := ExpandConstant('{tmp}\task.xml');
+  if Trigger <> '' then
+    Triggers := '<' + Trigger + '><Enabled>true</Enabled></' + Trigger + '>'
+  else
+    Access := '<SecurityDescriptor>D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;BU)</SecurityDescriptor>';
   { Priority 4 is the normal one; Task Scheduler's default is below that. }
   Result := SaveStringToFile(FileName,
     '<?xml version="1.0"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
-    '<RegistrationInfo><Description>' + Text + '</Description></RegistrationInfo>' +
-    '<Triggers><' + Trigger + '><Enabled>true</Enabled></' + Trigger + '></Triggers>' +
+    '<RegistrationInfo><Description>' + Text + '</Description>' + Access + '</RegistrationInfo>' +
+    '<Triggers>' + Triggers + '</Triggers>' +
     '<Principals><Principal id="Author">' + Principal + '</Principal></Principals>' +
     '<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>' +
     '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>' + Settings + '<Priority>4</Priority></Settings>' +
@@ -234,6 +240,8 @@ begin
   Problem := '';
   if not CreateTask(RepairName, 'Starts the Mbox 2''s USB driver again if it failed while Windows was starting.', 'BootTrigger',
       '<UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel>', '--repair', '<ExecutionTimeLimit>PT5M</ExecutionTimeLimit>') or
+     not CreateTask(SocketName, 'Gives the Mbox 2 its USB driver when it is plugged into another USB socket.', '',
+      '<UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel>', '--set-up-socket', '<ExecutionTimeLimit>PT2M</ExecutionTimeLimit>') or
      { S-1-5-32-545: whoever signs in. }
      not CreateTask(TaskName, 'Shows the Mbox 2 to Windows as a standard USB sound and MIDI device.', 'LogonTrigger',
       '<GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel>', '--auto',
@@ -280,6 +288,7 @@ begin
     Run(ExpandConstant('{app}\mbox2usbw.exe'), '--stop');
     Schtasks('/Delete /F /TN "' + TaskName + '"');
     Schtasks('/Delete /F /TN "' + RepairName + '"');
+    Schtasks('/Delete /F /TN "' + SocketName + '"');
     if FileExists(Usbipd) and (Run(Usbipd, 'unbind --hardware-id 0dba:3000') <> 0) then
       SuppressibleMsgBox('The Mbox 2 was not given back to its normal driver. With it plugged in, run this as administrator:'#13#10#13#10'usbipd unbind --hardware-id 0dba:3000', mbError, MB_OK, IDOK);
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Mbox2Usb');

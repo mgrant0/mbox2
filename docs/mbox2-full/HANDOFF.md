@@ -171,7 +171,9 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   windows close by themselves unless something failed. Untested: the winget downloads (a PC without the helpers), and the new part
   of uninstall.ps1 that offers to remove a helper. Windows records no dependencies, so it offers that only if install.ps1 installed
   the helper (HKLM\Software\Mbox2Usb) and no other device is shared (usbipd) or connected (usbip-win2) through it.
-  usbipd's bind belongs to the USB socket; in another socket the installer has to run again.
+  usbipd's bind belongs to the USB socket, because the Mbox 2 has no serial number. Since 2026-12-24 the program sets up a new socket by
+  itself: `--auto` starts the task "Mbox 2 Open Driver socket", which runs `--set-up-socket` as SYSTEM and binds the Mbox 2 where it is
+  now. Every user may start that task, not change it. On the owner's PC, new socket: connected 6 s after it was noticed, no prompt.
 - Installer since 2026-12-23: `src/mbox2usb/setup.iss` (Inno Setup) replaces install.ps1, uninstall.ps1 and the zip; the browser called
   the zip dangerous, reason unknown. `package.ps1 -Arch x64|arm64` builds it; `.github/workflows/build.yml` runs that on every push (kept
   under Actions) and for a tag `v*` makes a DRAFT release. Don't publish one while the device uses 1209:0003: pid.codes only allows that

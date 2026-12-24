@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -25,9 +26,11 @@ namespace {
 using mbox2::asio::Log;
 
 constexpr wchar_t kStopEvent[] = L"Local\\Mbox2Usb-stop", kRunning[] = L"Local\\Mbox2Usb-running";
+constexpr wchar_t kSocketTask[] = L"Mbox 2 Open Driver socket";  // setup.iss
 constexpr DWORD kLookEvery = 15000;  // only in case a notification is missed
 constexpr DWORD kRetry = 5000, kRetryMax = 60000,  // twice as long after each failure
                 kToolTimeout = 20000;
+constexpr DWORD kSocketWait = 60000;  // for the task to set up a USB socket
 constexpr DWORD kSuspendWait = 1800;  // Windows allows about 2 s before it sleeps anyway
 
 // The Mbox 2 with its driver running, and any USB device at all (to tell about a socket that isn't set up).
@@ -65,13 +68,17 @@ HCMNOTIFICATION Watch(const GUID& device_interface) {
   return notification;
 }
 
-// Runs usbip.exe without a window. Returns its exit code, or -1.
-int Usbip(const std::wstring& arguments, std::string* output) {
+std::wstring Folder(const wchar_t* variable) {
   wchar_t folder[MAX_PATH] = L"";
-  GetEnvironmentVariableW(L"ProgramFiles", folder, MAX_PATH);
-  const std::wstring exe = std::wstring(folder) + L"\\USBip\\usbip.exe";
+  GetEnvironmentVariableW(variable, folder, MAX_PATH);
+  return folder;
+}
+
+// Runs a command-line program without a window. Returns its exit code, or -1.
+int RunTool(const std::wstring& exe, const std::wstring& arguments, std::string* output) {
+  const std::string name = std::filesystem::path(exe).filename().string();
   if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-    *output = "usbip-win2 isn't installed";
+    *output = name + " isn't installed";
     return -1;
   }
   SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
@@ -97,16 +104,20 @@ int Usbip(const std::wstring& arguments, std::string* output) {
       while (!output->empty() && static_cast<unsigned char>(output->back()) <= ' ') output->pop_back();
     } else {
       TerminateProcess(process.hProcess, 1);
-      *output = "usbip.exe didn't answer";
+      *output = name + " didn't answer";
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
   } else {
-    *output = "usbip.exe didn't start";
+    *output = name + " didn't start";
   }
   CloseHandle(read);
   return static_cast<int>(code);
 }
+
+int Usbip(const std::wstring& arguments, std::string* output) { return RunTool(Folder(L"ProgramFiles") + L"\\USBip\\usbip.exe", arguments, output); }
+
+bool HasOurDriver(const probe::DeviceState& state) { return !_stricmp(state.service.c_str(), "VBoxUSB"); }
 
 // Until something changed or the time is up. False if asked to stop.
 bool Pause(DWORD ms) {
@@ -209,6 +220,8 @@ int RunAuto(const AutoOptions& options) {
   const HCMNOTIFICATION watches[] = {Watch(kVBoxUsbInterface), Watch(kUsbDeviceInterface)};
   Log("started");
   DWORD wait = 0, retry = kRetry;
+  std::string asked;       // the socket the task was last started for, until the Mbox 2 is unplugged
+  ULONGLONG asked_at = 0;
   while (Pause(wait)) {
     wait = kLookEvery;
     if (g_suspended) {
@@ -219,14 +232,26 @@ int RunAuto(const AutoOptions& options) {
       const probe::DeviceState state = probe::FindDevice();
       if (!state.present) {
         Say("waiting for the Mbox 2 to be plugged in");
+        asked.clear();
         continue;
       }
-      if (!_stricmp(state.service.c_str(), "VBoxUSB") && state.problem) {
+      if (HasOurDriver(state) && state.problem) {
         Say("waiting: the Mbox 2's USB driver didn't start (code " + std::to_string(state.problem) + "). If this lasts, unplug the Mbox 2 and plug it in again.");
         continue;
       }
-      if (_stricmp(state.service.c_str(), "VBoxUSB")) {
-        Say("waiting: the Mbox 2 is in a USB socket that isn't set up. Use the previous one, or run the installer again.");
+      if (!HasOurDriver(state)) {
+        if (asked != state.instance) {  // once: if it fails, another try would most likely too
+          asked = state.instance;
+          asked_at = GetTickCount64();
+          Say("the Mbox 2 is in another USB socket; setting it up");
+          std::string text;
+          if (RunTool(Folder(L"SystemRoot") + L"\\System32\\schtasks.exe", std::wstring(L"/Run /TN \"") + kSocketTask + L"\"", &text)) {
+            Log("the task didn't start: %s", text.c_str());
+            asked_at = 0;
+          }
+        }
+        if (asked_at && GetTickCount64() - asked_at < kSocketWait) wait = 1000;
+        else Say("waiting: the Mbox 2 is in a USB socket that isn't set up. Use the previous one, or run the installer again.");
         continue;
       }
     }
@@ -265,7 +290,7 @@ int RepairDriver() {
   }
   for (int attempt = 0; attempt < 5; ++attempt) {
     const probe::DeviceState state = probe::FindDevice();
-    if (!state.present || _stricmp(state.service.c_str(), "VBoxUSB") || !state.problem) {
+    if (!state.present || !HasOurDriver(state) || !state.problem) {
       Log("repair: %s", attempt ? "the driver runs now" : "nothing to do");
       return 0;
     }
@@ -286,9 +311,27 @@ int RepairDriver() {
   return ok ? 0 : 2;
 }
 
+int SetUpSocket() {
+  probe::DeviceState state = probe::FindDevice();
+  if (!state.present || HasOurDriver(state)) {
+    Log("socket: nothing to do");
+    return 0;
+  }
+  std::string text;
+  const int code = RunTool(Folder(L"ProgramFiles") + L"\\usbipd-win\\usbipd.exe", L"bind --force --hardware-id 0dba:3000", &text);
+  if (code || !text.empty()) Log("socket: usbipd: %d %s", code, text.c_str());
+  for (int i = 0; i < 20 && !(HasOurDriver(state) && !state.problem); ++i) {
+    Sleep(500);
+    state = probe::FindDevice();
+  }
+  const bool ok = HasOurDriver(state) && !state.problem;
+  Log("socket: %s %s", state.instance.c_str(), ok ? "is set up" : "isn't set up");
+  return ok ? 0 : 1;
+}
+
 int DriverStatus() {
   const probe::DeviceState state = probe::FindDevice();
-  return !state.present ? 1 : _stricmp(state.service.c_str(), "VBoxUSB") ? 2 : 0;
+  return !state.present ? 1 : HasOurDriver(state) ? 0 : 2;
 }
 
 int VirtualPresent() {

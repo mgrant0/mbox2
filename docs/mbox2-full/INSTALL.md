@@ -23,13 +23,14 @@ must all use the same sample rate: the first one decides.
 ## Install
 [Download the installer or build it yourself](../../README.md#how-to-install-it). `x64` in its name is for Intel and AMD, `arm64` for ARM
 PCs. **Nobody has tried the ARM one with a Mbox 2 yet.**
-1. Plug the Mbox 2 into the USB socket you want to keep using, and close your music programs.
+1. Plug in the Mbox 2, and close your music programs.
 2. Run `Mbox2-Setup-....exe` and click Yes when Windows asks for administrator rights. It isn't signed, so Windows or your browser may
    warn about it.
 3. If a window with text opens, it is installing one of the two drivers: accept their licence terms if asked.
 4. In Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**.
 
-It starts when you sign in, and reconnects after unplugging or sleep.
+It starts when you sign in, and reconnects after unplugging or sleep. You can move the Mbox 2 to another USB socket: the first time in a new
+one takes a few seconds longer.
 
 **To update:** close your music programs and run the newer installer. You don't have to uninstall the old version first.
 
@@ -51,7 +52,8 @@ While the input is on, the whole Mbox 2 follows the clock of the device connecte
 on or off. Set that device to 44.1 or 48 kHz. Don't connect the Mbox 2's own S/PDIF output to its input: that gives loud noise.
 
 ## If it doesn't work
-- **It stopped after moving the Mbox 2 to another USB socket:** Windows ties the driver to the socket. Run the installer again.
+- **It doesn't come back in another USB socket after a minute:** Windows ties the driver to the socket, and setting up the new one failed.
+  Run the installer again with the Mbox 2 plugged in there.
 - **It isn't there:** the reason is on the last lines of the log. Open it with
   ```powershell
   notepad $env:LOCALAPPDATA\Mbox2Usb\driver.log
