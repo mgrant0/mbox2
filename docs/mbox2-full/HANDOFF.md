@@ -129,8 +129,10 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     meanwhile, no breaks. Adding the interface made Windows create a new "Speakers (Mbox 2)" entry once; the default moved along.
 - Tests are in `regress/` since 2026-12-23 (all `.py` files named here); `regress/run.py` runs them, `regress/stress.py` is for hours.
 - driver.log becomes driver.old.log at 2 MB.
-- The build workflow's `link` job puts the newest good build of main into README.md, as a commit of its own: pull before pushing. After the
+- The build workflow's `link` job puts the newest good build of main into INSTALL.md, as a commit of its own: pull before pushing. After the
   first release, link to releases/latest instead and remove the job.
+- INSTALL.md and BUILD.md are each complete on purpose, so readers don't jump between pages: change shared parts (risks, install steps,
+  uninstall) in both. What comes after installing is in USING.md.
 - After an outside review, 2026-12-23:
   - Replies to the virtual USB port go out on a thread of their own (`Server::Write`). Before, a port that stopped reading stopped the
     Mbox 2's audio for good. Now the connection ends after 3 s without progress, and `--auto` connects again. `stalltest.py` checks it.

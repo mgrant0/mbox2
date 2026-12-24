@@ -1,11 +1,11 @@
 # Builds the programs and the installers. Every run keeps the installers for a while under Actions; a tag like v0.1 also makes a
-# draft release with them, which only the owner sees until they publish it. After a good build of main, README.md links to it.
+# draft release with them, which only the owner sees until they publish it. After a good build of main, the install guide links to it.
 name: Build
 on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['**.md']  # so the build that README.md links to stays the newest
+    paths-ignore: ['**.md']  # so the build that the install guide links to stays the newest
   pull_request:
   workflow_dispatch:
 permissions:
@@ -84,21 +84,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: readme-link
+    concurrency: guide-link
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: main  # as it is now, not as it was when the build started
-      - name: Link README.md to this build
+      - name: Link the install guide to this build
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           for attempt in 1 2 3; do
-            old=$(grep -oP 'actions/runs/\K[0-9]+' README.md | head -1)
-            if [ -z "$old" ]; then echo "::error::README.md has no link to a build"; exit 1; fi
+            old=$(grep -oP 'actions/runs/\K[0-9]+' docs/mbox2-full/INSTALL.md | head -1)
+            if [ -z "$old" ]; then echo "::error::the install guide has no link to a build"; exit 1; fi
             if [ "$old" -ge "$GITHUB_RUN_ID" ]; then echo "It links to this build or a newer one."; exit 0; fi
-            sed -i -E "s#actions/runs/$old#actions/runs/$GITHUB_RUN_ID#; s#(the newest one, from )[0-9]+ [A-Z][a-z]+ [0-9]{4}#\1$(date -u '+%-d %B %Y')#" README.md
-            git commit -qam "README: link to the newest build [skip ci]"
+            sed -i -E "s#actions/runs/$old#actions/runs/$GITHUB_RUN_ID#; s#(the newest one, from )[0-9]+ [A-Z][a-z]+ [0-9]{4}#\1$(date -u '+%-d %B %Y')#" docs/mbox2-full/INSTALL.md
+            git commit -qam "Install guide: link to the newest build [skip ci]"
             if git push origin HEAD:main; then exit 0; fi
             git fetch origin main  # somebody else pushed meanwhile
             git reset --hard origin/main

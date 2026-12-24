@@ -1,0 +1,53 @@
+# Build it from source
+
+## Before you start
+- **Only the full-size Mbox 2** (the one with MIDI and S/PDIF sockets), with Avid's own firmware. Not the Mini, Micro or Pro.
+- 64-bit Windows 11. Nothing is written to the Mbox 2.
+- **Save your work first.** This uses two signed drivers from other open-source projects:
+  [usbipd-win](https://github.com/dorssel/usbipd-win) and [usbip-win2](https://github.com/vadimgrn/usbip-win2). The second has
+  had bugs that crash Windows. The installer picks the version and the program the mode that avoid the known ones, but a blue
+  screen remains possible.
+- Pro Tools and Avid's own driver can't use the Mbox 2 while this is installed. There's no need to uninstall them.
+
+## 1. Get the tools
+- Git
+- Visual Studio 2022 or later with the C++ workload
+- [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later
+
+## 2. Build
+In Visual Studio's **Developer PowerShell**:
+
+```powershell
+git clone https://github.com/mgrant0/mbox2.git
+cd mbox2
+cmake -S src/mbox2full -B build-full -A x64
+cmake --build build-full --config Release
+cmake -S src/mbox2full -B build-x86 -A Win32
+cmake --build build-x86 --config Release --target mbox2fullasio
+powershell -ExecutionPolicy Bypass -File src/mbox2usb/package.ps1 -Version test
+```
+
+This makes the installer, `Mbox2-Setup-test-x64.exe` in `build-full\package`. The `build-x86` lines make the ASIO driver for 32-bit programs.
+For ARM, `.github/workflows/build.yml` shows the extra steps.
+
+## 3. Install what you built
+1. Plug in the Mbox 2, close your music programs and start the installer:
+   ```powershell
+   .\build-full\package\Mbox2-Setup-test-x64.exe
+   ```
+2. Click Yes when Windows asks for administrator rights.
+3. If a window with text opens, it is installing one of the two drivers: accept their licence terms if asked.
+4. In Windows' sound settings, choose **Speakers (Mbox 2)** and **Line (Mbox 2)**. In a music program, choose the ASIO driver **Mbox 2**.
+
+It starts when you sign in, and reconnects after unplugging or sleep. You can move the Mbox 2 to another USB socket: the first time in a new
+one takes a few seconds longer.
+
+**Next:** [using it](USING.md), with sample rates, S/PDIF and what to do if something doesn't work.
+
+## Update
+In the `mbox2` folder, run `git pull`, then the build commands from the first `cmake` on, and start the new installer. You don't have to
+uninstall the old version first.
+
+## Uninstall
+In Windows' settings, under Apps, uninstall **Mbox 2 Open Driver**. It gives the Mbox 2 back to its normal driver. It offers to remove
+the two helper programs if they were installed along with this and nothing else seems to use them.

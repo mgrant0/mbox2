@@ -8,7 +8,7 @@ usage: python regress/run.py [--no-device] [--midi NAME] [--loop-cable] [--linux
   --loop-cable   also a cable from "Mon Out L" to line input 1. Plays a quiet tone; the input's gain must be up
   --linux        also Linux's own USB sound driver, through WSL's "Ubuntu" as root, with usbip and g++ in it
 
-Build first (README.md, "Building it yourself"). Close music programs: the tests change the Mbox 2's sample rate. They are silent, except
+Build first (docs/mbox2-full/BUILD.md). Close music programs: the tests change the Mbox 2's sample rate. They are silent, except
 for --loop-cable. For hours of use there is stress.py."""
 import argparse, math, os, re, subprocess, sys, tempfile, time, wave
 
@@ -103,7 +103,7 @@ for t in "linuxtest.py 48000" "linuxrec.py 48000" "linuxrec.py 44100" "linuxplay
 def main():
     a = argparse.ArgumentParser(usage=__doc__.split('usage: ')[1].split('\n')[0]); a.add_argument('--no-device', action='store_true'); a.add_argument('--midi', metavar='NAME'); a.add_argument('--loop-cable', action='store_true'); a.add_argument('--linux', action='store_true')
     o = a.parse_args(); began = time.time()
-    if not os.path.exists(exe('asiotest')): sys.exit('Build it first: README.md, "Building it yourself".')
+    if not os.path.exists(exe('asiotest')): sys.exit('Build it first: docs/mbox2-full/BUILD.md.')
     without_device()
     if o.linux: linux()
     else: report('skipped', "Linux's sound driver", 'needs --linux')

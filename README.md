@@ -28,38 +28,12 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 
 **[ChatGPT/Codex's independent review](CODEX-ANALYSIS.md)** of the design and the code, from 23 December 2026.
 
-## How to install it
-**Read [the guide](docs/mbox2-full/INSTALL.md) first**: what you need, the risks, and how to uninstall.
+## Install
+Choose one. Each page has all the steps.
+- **[Install the ready-made driver](docs/mbox2-full/INSTALL.md)**: download the installer and run it. This is right for most people.
+- **[Build it from source](docs/mbox2-full/BUILD.md)**: for programmers, or if you'd rather not run a downloaded program.
 
-### With the ready-made installer
-There is no official release yet, only test builds, which GitHub makes for both Intel/AMD and ARM PCs. This is the newest one, from 24 December 2026:
-
-1. Sign in to GitHub; it doesn't give these files to visitors.
-2. Open **[the newest test build](https://github.com/mgrant0/mbox2/actions/runs/51607575197)** and scroll down to **Artifacts**.
-3. Click the file that ends in **`x64.exe`** for an Intel or AMD PC, or in **`arm64.exe`** for an ARM PC.
-4. Run it.
-
-GitHub deletes test builds after about three months. If the files are gone, build it yourself.
-
-The installer isn't signed yet, so your browser or Windows may warn about it or block it. If you'd rather not trust it, build it
-yourself.
-
-### Building it yourself
-You need Git, Visual Studio 2022 or later with the C++ workload, and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later. In
-Visual Studio's **Developer PowerShell**:
-
-```powershell
-git clone https://github.com/mgrant0/mbox2.git
-cd mbox2
-cmake -S src/mbox2full -B build-full -A x64
-cmake --build build-full --config Release
-cmake -S src/mbox2full -B build-x86 -A Win32
-cmake --build build-x86 --config Release --target mbox2fullasio
-powershell -ExecutionPolicy Bypass -File src/mbox2usb/package.ps1 -Version test
-.\build-full\package\Mbox2-Setup-test-x64.exe
-```
-
-The `build-x86` lines make the ASIO driver for 32-bit programs. The last line starts the installer you built. For ARM, `.github/workflows/build.yml` shows the extra steps.
+Once it's installed: **[using it](docs/mbox2-full/USING.md)**, with sample rates, S/PDIF and what to do if something doesn't work.
 
 ## How it works
 ```mermaid

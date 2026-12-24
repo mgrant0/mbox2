@@ -5,7 +5,7 @@ Close your music programs, then, in the folder of this repository:
 python regress/run.py
 ```
 
-It needs Python 3.9 or later, the [built programs](../README.md#building-it-yourself), and the Mbox 2 connected by USB with the installed
+It needs Python 3.9 or later, the [built programs](../docs/mbox2-full/BUILD.md), and the Mbox 2 connected by USB with the installed
 program running. It takes about two to three minutes and is silent. Tests that need more are skipped unless you ask for them:
 
 | Option | What it needs |
