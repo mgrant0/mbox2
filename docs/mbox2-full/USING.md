@@ -27,13 +27,19 @@ ASIO programs come first, then a device on the S/PDIF input, then Windows. If Wi
 keeps working. Sound that is already playing pauses for a moment when the Mbox 2 changes its rate.
 
 ## Recording from S/PDIF
-- **In a Windows program:** record from **SPDIF Interface (Mbox 2)**. The input switches on when a program starts recording from it, and
-  off about two seconds after it stops.
-- **In an ASIO program:** inputs 3 and 4. Switch them on in the driver's menu (Hardware Setup in Live). While an ASIO program is open, this
-  setting also decides for Windows, and it is the same for all ASIO programs; if it is off, Windows records silence from S/PDIF.
+The S/PDIF input is normally off. How it is switched on depends on whether an ASIO program is open:
+
+- **Only Windows programs are open:** nothing to do. Record from **SPDIF Interface (Mbox 2)**; the input switches on when a program starts
+  recording from it, and off about two seconds after it stops.
+- **An ASIO program is open:** switch it on yourself with **S/PDIF input** in the ASIO driver's menu (Hardware Setup in Live). In ASIO
+  programs it is inputs 3 and 4. The switch counts for everything: all ASIO programs, and Windows programs too. While it is off, a Windows
+  program that records from S/PDIF gets silence.
 
 While the input is on, the whole Mbox 2 follows the clock of the device connected to it, so all sound stops for a moment when it switches
-on or off. Set that device to 44.1 or 48 kHz. Don't connect the Mbox 2's own S/PDIF output to its input: that gives loud noise.
+on or off. Set that device to 44.1 or 48 kHz.
+
+Connecting the Mbox 2's own S/PDIF output to its S/PDIF input isn't recommended. With the input on, the Mbox 2 would be following its own
+clock in a circle, which disturbs all its sound.
 
 ## If it doesn't work
 - **It doesn't come back in another USB socket after a minute:** Windows ties the driver to the socket, and setting up the new one failed.
