@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -22,6 +23,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
  public:
   explicit Bridge(Server* server) : server_(server) {}
   ~Bridge() { Stop(); }
+  void set_on_lost(std::function<void()> on_lost) { on_lost_ = std::move(on_lost); }  // running() became false; before Start()
   bool Start(std::string* error);  // the Mbox 2 must not be in use
   void Stop();
   bool ToMbox(const uint8_t* packets, size_t size);  // Server::OnOut
@@ -44,6 +46,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   Share share_;
   mbox2::asio::Engine engine_;
   std::atomic<bool> lost_{false}, quit_{false};
+  std::function<void()> on_lost_;
   std::thread watcher_;
   // shared.h. What an ASIO driver asks for; without one, S/PDIF is on while the computer records from it, and the rate is
   // the computer's.

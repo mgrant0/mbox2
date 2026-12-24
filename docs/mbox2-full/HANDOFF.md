@@ -149,9 +149,15 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     three streams at different rates at once; real Mbox 2: 44.1 alone, 44.1 playback during a 48 recording (no change), during ASIO at 48,
     then S/PDIF, no breaks. Untried: which rate Windows picks for a new device.
 - Automatic mode, 2026-12-22 (`auto.*`, `mbox2usb --auto`, `--stop`; installed as `mbox2usbw.exe`, the same without a window): Windows'
-  notice of a new USB device (CM_Register_Notification) starts it, a look every 15 s is the backup. It attaches with usbip.exe,
+  notice of a USB device (CM_Register_Notification) starts it. It attaches with usbip.exe,
   and detaches its own port when the Mbox 2 is gone, on --stop and before sleep. Retries after a failure: 5 s, doubling up to 60 s.
   Settings and log are now under `Mbox2Usb`, not `Mbox2FullAsio`.
+  - No polling for plugging and unplugging since 2026-12-24: the main loop sleeps until Windows reports the real Mbox 2 (coming or
+    going; the virtual one is ignored, or a failed try would start the next at once), or the engine or the server reports a loss. After
+    a notice it looks 3 more times, 1 s apart. If Windows refuses the notices, it looks every 15 s. Still timed: the retries, and
+    `Bridge::WatchMode`, 4 times a second while connected (sample rate wishes, crashed ASIO programs).
+    Checked with the real Mbox 2: three moves between sockets, two of them new, back 3 to 10 s after plugging in. Hibernate: connected
+    3 s after Windows reported the Mbox 2, which it did only 27 s after waking. Not repeated with this version: S3 sleep.
   - Checked: waits while another program has the Mbox 2, refuses a second copy, stops within 0.2 s.
   - Rehearsed with `--auto --loopback --drop 6 --port 3242`: 6 attaches, 5 forced losses (4 with streams open), no crash. Its stand-in
     clock ticks about every 16 ms, so gaps in its log mean nothing.

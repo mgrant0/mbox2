@@ -88,6 +88,7 @@ Blue is this project; the rest comes from other projects and from Windows.
 1. **USB driver:** VirtualBox's signed driver, which [usbipd-win](https://github.com/dorssel/usbipd-win) installs, gives access to the Mbox 2.
 2. **Mbox 2 driver:** the heart of this project. It speaks the Mbox 2's own language on one side, and on the other side it looks like a
    standard USB audio and MIDI device. It runs as an ordinary program, not inside the Windows kernel like most drivers.
+   It starts when you sign in, and Windows tells it when the Mbox 2 is plugged in or unplugged.
 3. **Virtual USB port:** the signed driver [usbip-win2](https://github.com/vadimgrn/usbip-win2) plugs that standard device into Windows, and
    Windows' own drivers do the rest.
 

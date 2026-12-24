@@ -27,7 +27,10 @@ using mbox2::asio::Log;
 
 constexpr wchar_t kStopEvent[] = L"Local\\Mbox2Usb-stop", kRunning[] = L"Local\\Mbox2Usb-running";
 constexpr wchar_t kSocketTask[] = L"Mbox 2 Open Driver socket";  // setup.iss
-constexpr DWORD kLookEvery = 15000;  // only in case a notification is missed
+constexpr wchar_t kMbox[] = L"vid_0dba&pid_3000";
+constexpr DWORD kLookEvery = 15000;  // only if Windows doesn't give notice of USB devices
+constexpr DWORD kSettle = 1000;      // a notice can come a moment before the device is ready (or gone), so look again after it,
+constexpr int kSettleLooks = 3;      // this many times
 constexpr DWORD kRetry = 5000, kRetryMax = 60000,  // twice as long after each failure
                 kToolTimeout = 20000;
 constexpr DWORD kSocketWait = 60000;  // for the task to set up a USB socket
@@ -38,6 +41,7 @@ constexpr GUID kVBoxUsbInterface = {0x00873fdf, 0xcafe, 0x80ee, {0xaa, 0x5e, 0x0
 constexpr GUID kUsbDeviceInterface = {0xa5dcbf10, 0x6530, 0x11d2, {0x90, 0x1f, 0x00, 0xc0, 0x4f, 0xb9, 0x51, 0xed}};
 
 HANDLE g_stop, g_wake, g_idle;  // stop asked for; something changed, look again; nothing is plugged in
+HANDLE g_ended;                 // the Mbox 2 or the virtual one is gone
 std::atomic<bool> g_suspended{false};
 
 // Unplugs before the computer sleeps, so no driver has to survive that with a stream running.
@@ -53,8 +57,12 @@ ULONG CALLBACK OnPower(void*, ULONG type, void*) {
   return ERROR_SUCCESS;
 }
 
-DWORD CALLBACK OnDevice(HCMNOTIFICATION, void*, CM_NOTIFY_ACTION action, CM_NOTIFY_EVENT_DATA*, DWORD) {
-  if (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL) SetEvent(g_wake);
+// Only for the real Mbox 2: the virtual one comes and goes with every try to connect, which would start the next try at once.
+DWORD CALLBACK OnDevice(HCMNOTIFICATION, void*, CM_NOTIFY_ACTION action, CM_NOTIFY_EVENT_DATA* data, DWORD) {
+  if (action != CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && action != CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL) return ERROR_SUCCESS;
+  std::wstring link = data->u.DeviceInterface.SymbolicLink;
+  for (wchar_t& c : link) c = static_cast<wchar_t>(towlower(c));
+  if (link.find(kMbox) != std::wstring::npos) SetEvent(g_wake);
   return ERROR_SUCCESS;
 }
 
@@ -119,10 +127,12 @@ int Usbip(const std::wstring& arguments, std::string* output) { return RunTool(F
 
 bool HasOurDriver(const probe::DeviceState& state) { return !_stricmp(state.service.c_str(), "VBoxUSB"); }
 
-// Until something changed or the time is up. False if asked to stop.
-bool Pause(DWORD ms) {
+enum class Woken { kStop, kChange, kTime };
+
+Woken Pause(DWORD ms) {
   const HANDLE events[] = {g_stop, g_wake};
-  return WaitForMultipleObjects(2, events, FALSE, ms) != WAIT_OBJECT_0;
+  const DWORD event = WaitForMultipleObjects(2, events, FALSE, ms);
+  return event == WAIT_OBJECT_0 ? Woken::kStop : event == WAIT_OBJECT_0 + 1 ? Woken::kChange : Woken::kTime;
 }
 
 // Logs what is being waited for, once per change.
@@ -137,6 +147,9 @@ bool Session(const AutoOptions& options) {
   Server server;
   Bridge bridge(&server);
   std::string error;
+  ResetEvent(g_ended);
+  server.set_on_detach([] { SetEvent(g_ended); });
+  bridge.set_on_lost([] { SetEvent(g_ended); });
   Server::OnOut on_out = [&bridge](const uint8_t* packets, size_t size) { return bridge.ToMbox(packets, size); };
   if (options.loopback) {
     on_out = [&server](const uint8_t* packets, size_t size) {
@@ -172,11 +185,11 @@ bool Session(const AutoOptions& options) {
     const ULONGLONG start = GetTickCount64();
     const char* why = nullptr;
     while (!why) {
-      const HANDLE events[] = {g_stop, g_wake};
-      const DWORD event = WaitForMultipleObjects(2, events, FALSE, 200);
+      const HANDLE events[] = {g_stop, g_wake, g_ended};
+      const DWORD event = WaitForMultipleObjects(3, events, FALSE, options.drop_seconds ? 200 : INFINITE);
       if (event == WAIT_OBJECT_0) why = "asked to stop";
       else if (g_suspended) why = "the computer goes to sleep";
-      else if (!options.loopback && !bridge.running()) why = "the Mbox 2 is gone";
+      else if (!options.loopback && (!bridge.running() || (event == WAIT_OBJECT_0 + 1 && !probe::FindDevice().present))) why = "the Mbox 2 is gone";
       else if (!server.attached()) why = "unplugged by another program";
       else if (options.drop_seconds && GetTickCount64() - start > options.drop_seconds * 1000ull) why = "test: the Mbox 2 is gone";
     }
@@ -211,6 +224,7 @@ int RunAuto(const AutoOptions& options) {
   g_stop = CreateEventW(nullptr, TRUE, FALSE, kStopEvent);
   g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   g_idle = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+  g_ended = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   // Without a window Windows 11 may otherwise treat this as unimportant: slower cores and coarser timers.
   PROCESS_POWER_THROTTLING_STATE full{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
   SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full, sizeof full);
@@ -219,11 +233,15 @@ int RunAuto(const AutoOptions& options) {
   if (PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &subscribe, &power)) Log("no notice of sleep available");
   const HCMNOTIFICATION watches[] = {Watch(kVBoxUsbInterface), Watch(kUsbDeviceInterface)};
   Log("started");
+  const DWORD idle = watches[0] && watches[1] ? INFINITE : kLookEvery;
   DWORD wait = 0, retry = kRetry;
+  int looks = kSettleLooks;
   std::string asked;       // the socket the task was last started for, until the Mbox 2 is unplugged
   ULONGLONG asked_at = 0;
-  while (Pause(wait)) {
-    wait = kLookEvery;
+  for (Woken woken; (woken = Pause(wait)) != Woken::kStop;) {
+    if (woken == Woken::kChange) looks = kSettleLooks;
+    wait = looks > 0 ? kSettle : idle;
+    --looks;
     if (g_suspended) {
       Say("sleeping");
       continue;
@@ -233,6 +251,7 @@ int RunAuto(const AutoOptions& options) {
       if (!state.present) {
         Say("waiting for the Mbox 2 to be plugged in");
         asked.clear();
+        retry = kRetry;
         continue;
       }
       if (HasOurDriver(state) && state.problem) {
@@ -250,11 +269,13 @@ int RunAuto(const AutoOptions& options) {
             asked_at = 0;
           }
         }
-        if (asked_at && GetTickCount64() - asked_at < kSocketWait) wait = 1000;
+        const ULONGLONG since = GetTickCount64() - asked_at;
+        if (asked_at && since < kSocketWait) wait = std::min(wait, static_cast<DWORD>(kSocketWait - since));  // its driver starting wakes this
         else Say("waiting: the Mbox 2 is in a USB socket that isn't set up. Use the previous one, or run the installer again.");
         continue;
       }
     }
+    looks = kSettleLooks;
     if (Session(options)) {
       wait = retry = kRetry;
     } else {

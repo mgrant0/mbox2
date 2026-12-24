@@ -28,6 +28,7 @@ class Server {
   ~Server() { Stop(); }
   void set_high_speed(bool on) { high_speed_ = on; }  // before Start()
   void set_on_rate(std::function<void()> on_rate) { on_rate_ = std::move(on_rate); }  // the computer set a stream's rate; before Start()
+  void set_on_detach(std::function<void()> on_detach) { on_detach_ = std::move(on_detach); }  // attached() became false; before Start()
   bool Start(uint16_t port, OnOut on_out, Log log, std::string* error);
   void Stop();
   // Event packets to the computer; dropped while nothing has the device open. Any thread.
@@ -117,7 +118,7 @@ class Server {
   std::vector<std::unique_ptr<Client>> clients_;  // accept thread; Stop() after it ended
   std::atomic<bool> stop_{false}, attached_{false};
   OnOut on_out_;
-  std::function<void()> on_rate_;
+  std::function<void()> on_rate_, on_detach_;
   Log log_;
 
   // The attached connection, and everything below. Never held while sending: the Mbox 2's audio waits for it.

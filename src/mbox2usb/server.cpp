@@ -221,6 +221,7 @@ void Server::Serve(Client* client) {
       if (!ok) return;
       if (written) Attached(client->socket);
       attached_ = false;
+      if (on_detach_) on_detach_();
       return;
     } else {
       return;

@@ -157,6 +157,7 @@ void Bridge::ChangeMode(int mode) {
 void Bridge::DeviceLost() {
   lost_ = true;
   share_.Stop();
+  if (on_lost_) on_lost_();
 }
 
 void Bridge::Attach(bool attached) {
