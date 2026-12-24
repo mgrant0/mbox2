@@ -275,7 +275,9 @@ void Link::Turn() {
   if (behind >= ahead + frames_) {
     skip = behind / frames_ * frames_;
     next_ += skip;
-    skipped_ += static_cast<uint64_t>(skip / frames_);
+    // Before the first buffer nothing is lost: this thread only woke up late, so the stream starts here.
+    if (!callbacks_) start_ = next_;
+    else skipped_ += static_cast<uint64_t>(skip / frames_);
   }
   SharedPieces(shared_->input, next_, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(in_.data() + at, ring, bytes); });
   if (spdif_) SharedPieces(shared_->spdif, next_, frames_, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(in_spdif_.data() + at, ring, bytes); });

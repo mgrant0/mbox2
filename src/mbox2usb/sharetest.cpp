@@ -53,8 +53,9 @@ struct Host final : StreamClient {
   void DeviceLost() override { lost = true; }
 };
 
+// With burst_ms, that much comes at once right after the start, before the host's thread is awake. Three buffers make it skip.
 // With pause_ms, the clock stops that long four times a second and then catches up at once, as Windows' USB does.
-bool Case(const char* name, int frames, double load_ms, bool stall, int32_t windows, bool may_drop, int pause_ms = 0, bool wait = true) {
+bool Case(const char* name, int frames, double load_ms, bool stall, int32_t windows, bool may_drop, int pause_ms = 0, bool wait = true, int burst_ms = 0) {
   mbox2usb::Share share;
   Link link;
   Host host;
@@ -74,6 +75,7 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
   QueryPerformanceFrequency(&f);
   link.Start();
   QueryPerformanceCounter(&t0);
+  t0.QuadPart -= burst_ms * f.QuadPart / 1000;
   int64_t frame = 0;
   // Like the engine: 48 frames every ms, a turn for each full 64.
   for (int ms = 1, held = 0; ms <= kSeconds * 1000; ++ms) {
@@ -329,6 +331,7 @@ int main(int argc, char** argv) {
   ok &= Case("buffer 128, host stalls 200 ms", 128, 0, true, 0, true);
   ok &= Case("buffer 64, host stalls 200 ms", 64, 0, true, 0, true);
   for (const int frames : {64, 128, 256}) ok &= Case(("buffer " + std::to_string(frames) + ", pauses of 6 ms").c_str(), frames, frames / 48.0 * .3, false, 0, false, 6);
+  for (const int frames : {64, 256}) ok &= Case(("buffer " + std::to_string(frames) + ", late start").c_str(), frames, 0, false, 0, false, 0, true, frames / 16);
   ok &= Fresh();
   ok &= Loud();
   ok &= Together();
