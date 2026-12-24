@@ -61,7 +61,7 @@ void Bridge::Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output
     server_->Pull(output, frames);
   }
   const auto s = engine_.stats();
-  share_.Turn(input, spdif, output, s.late_periods, s.capture_gaps, s.measured_rate);
+  share_.Turn(input, spdif, output, s.late_periods, s.capture_gaps, s.measured_rate, engine_.deadline());
 }
 
 void Bridge::Send(Server::Input input, Converter* converter, const uint8_t* audio, int frames) {

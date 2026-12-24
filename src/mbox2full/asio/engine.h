@@ -70,6 +70,8 @@ class Engine {
   int input_latency(int frames) const;
   int output_latency(int frames) const;
   Stats stats() const;
+  // During Process(): the latest moment (QueryPerformanceCounter time in ns) it can return without the device running dry.
+  int64_t deadline() const { return deadline_ns_; }
 
  private:
   bool Stream(Clock clock, std::string* error);
@@ -136,6 +138,8 @@ class Engine {
   // the count is the true queue, or one more if an output's completion is just behind its input's; hence the fewest.
   int idle_fewest_ = INT_MAX, window_ = 0;
   int leave_out_ = 0;  // output packets still to leave out
+  // When the current input transfer was due, judged by the earliest ones; and deadline(). Engine thread.
+  int64_t due_ns_ = 0, deadline_ns_ = 0;
   int64_t last_submit_ns_ = 0;  // 0 until the first output packet after priming
 
   int frames_this_second_ = 0;  // engine thread

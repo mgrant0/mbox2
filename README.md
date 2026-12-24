@@ -14,7 +14,7 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | MIDI in and out | Works |
 | Connecting by itself at sign-in and after unplugging, sleep and hibernate | Works |
 | Low delay in music programs (ASIO) | Works; tried in Ableton Live 12 (64-bit) for a short time. The 32-bit driver passed the tests here, but hasn't been tried in a music program |
-| Several ASIO programs at a time | Works in tests, not yet tried with real music programs. They must all use the same sample rate |
+| Several ASIO programs at a time | Works with test programs. Ableton Live works on its own, but hasn't been tried together with a second music program. They must all use the same sample rate |
 | S/PDIF output | Works, same sound as the main outputs |
 | S/PDIF input, in Windows and in ASIO programs | Built, but not tested with a real device yet |
 

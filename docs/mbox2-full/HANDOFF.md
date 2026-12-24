@@ -228,8 +228,14 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     programs with small buffers couldn't keep up, as several buffers come at once.
   - Heavy load (network, disk, memory, starting programs), lost packets in + transfers out: this PC 147+159 with 1 ms, 0 with 2 ms; ThinkPad X1
     Carbon 8+6 and 0; Yoga 9i 40+17 and 5+1, those within 0.1 s of three pauses of 8 to 11 ms.
-  - Open: a pause above about 10 ms still loses sound. After a pause the engine catches up faster than an ASIO program can answer, so that
-    program can be late although the USB side lost nothing. In 9 hours of `stress.py` with a minute of heavy load every 20 minutes: about 2
+  - After a pause many turns come at once, faster than an ASIO program can answer, so it was late although the USB side lost nothing. Now
+    `Share::Turn` waits for programs that kept up so far, until `Engine::deadline()`: what the queue has left, minus 3 ms. Real Mbox 2, a test
+    build that stops 5 or 6 ms twice a second, heavy load, buffers 64, 128 and 256 together, 2 minutes each: 27 times late and 47 buffers
+    skipped without the waiting, 0 and 0 with it. `sharetest pauses 0` and `pauses 1` show the same without a Mbox 2.
+  - Other USB drivers, from their source (none tried): libusbK and UsbDk select the configuration through KMDF like WinUSB, so the same check
+    should stop them (see `src/mbox2probe/usb.h`). libusb-win32's `libusb0.sys` is plain WDM, but sends packets of one fixed size and its
+    `transfer.c` returns only a total length, while the Mbox 2's packets vary at 44.1 kHz.
+  - Open: a pause above about 10 ms still loses sound. Before that waiting, in 9 hours of `stress.py` with a minute of heavy load every 20 minutes: about 2
     short losses an hour outside the load, cause not established. No crash, nothing growing, all MIDI intact.
 - USB ID: 1209:DB02 requested on 2026-12-23, https://github.com/pidcodes/pidcodes.github.com/pull/1487. Use it only once that is merged:
   `device.h`, `auto.cpp` (VirtualPresent) and `linuxtest.py`. Windows then makes new sound device entries.

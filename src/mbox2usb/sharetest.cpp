@@ -1,4 +1,4 @@
-// Checks the way between the ASIO driver and the program without a Mbox 2: sharetest [FRAMES HOST_MS TIMES]
+// Checks the way between the ASIO driver and the program without a Mbox 2: sharetest [FRAMES HOST_MS TIMES | pauses 0 | pauses 1]
 // A clock stands in for the Mbox 2 and counts in the input. The "host" sends its input back, so every output sample must be the
 // input from exactly buffer + ahead frames before. Then with a slow host, a stalled one, Windows' audio mixed in, and a lost Mbox 2.
 // Then several programs at once, and what happens when they want different things. The real program can keep running.
@@ -53,7 +53,8 @@ struct Host final : StreamClient {
   void DeviceLost() override { lost = true; }
 };
 
-bool Case(const char* name, int frames, double load_ms, bool stall, int32_t windows, bool may_drop) {
+// With pause_ms, the clock stops that long four times a second and then catches up at once, as Windows' USB does.
+bool Case(const char* name, int frames, double load_ms, bool stall, int32_t windows, bool may_drop, int pause_ms = 0, bool wait = true) {
   mbox2usb::Share share;
   Link link;
   Host host;
@@ -75,11 +76,14 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
   QueryPerformanceCounter(&t0);
   int64_t frame = 0;
   // Like the engine: 48 frames every ms, a turn for each full 64.
-  for (int ms = 1; ms <= kSeconds * 1000; ++ms) {
+  for (int ms = 1, held = 0; ms <= kSeconds * 1000; ++ms) {
+    if (pause_ms && ms % 250 == 0) held = ms + pause_ms;
     do {
       Sleep(0);
       QueryPerformanceCounter(&now);
-    } while ((now.QuadPart - t0.QuadPart) * 1000 < ms * f.QuadPart);
+    } while ((now.QuadPart - t0.QuadPart) * 1000 < std::max(ms, held) * f.QuadPart);
+    // The Mbox 2 has 7 ms of output left when a turn is on time.
+    const int64_t deadline = (t0.QuadPart / f.QuadPart + ms / 1000) * 1'000'000'000 + t0.QuadPart % f.QuadPart * 1'000'000'000 / f.QuadPart + (ms % 1000 + 7) * 1'000'000LL;
     while (frame + kSharedBlock <= ms * 48) {
       for (int i = 0; i < kSharedBlock; ++i) {
         Put(input + i * 6, static_cast<int32_t>(frame + i + 1));
@@ -89,7 +93,7 @@ bool Case(const char* name, int frames, double load_ms, bool stall, int32_t wind
         Put(output + i * 6, windows);
         Put(output + i * 6 + 3, windows);
       }
-      share.Turn(input, spdif, output, 0, 0, 48000);
+      share.Turn(input, spdif, output, 0, 0, 48000, wait ? deadline : 0);
       for (int i = 0; i < kSharedBlock; ++i) {
         const int32_t left = Get(output + i * 6) - windows, sent = static_cast<int32_t>(frame + i + 1 - delay);
         const int32_t other = Get(output + i * 6 + 3) - windows;
@@ -307,6 +311,10 @@ int main(int argc, char** argv) {
     ok = Fresh() && Loud() && Together();
     return Agree() && ok ? 0 : 1;
   }
+  if (argc == 3) {  // `pauses 0|1`: without and with waiting for the host
+    for (const int frames : {64, 128, 256}) for (const int pause : {4, 6}) ok &= Case("as asked", frames, frames / 48.0 * .3, false, 0, false, pause, std::atoi(argv[2]) != 0);
+    return ok ? 0 : 1;
+  }
   if (argc == 4) {
     for (int i = 0; i < std::atoi(argv[3]); ++i) ok &= Case("as asked", std::atoi(argv[1]), std::atof(argv[2]), false, 0, false);
     return ok ? 0 : 1;
@@ -320,6 +328,7 @@ int main(int argc, char** argv) {
   ok &= Case("buffer 128 with Windows' audio", 128, 0, false, 12345, false);
   ok &= Case("buffer 128, host stalls 200 ms", 128, 0, true, 0, true);
   ok &= Case("buffer 64, host stalls 200 ms", 64, 0, true, 0, true);
+  for (const int frames : {64, 128, 256}) ok &= Case(("buffer " + std::to_string(frames) + ", pauses of 6 ms").c_str(), frames, frames / 48.0 * .3, false, 0, false, 6);
   ok &= Fresh();
   ok &= Loud();
   ok &= Together();

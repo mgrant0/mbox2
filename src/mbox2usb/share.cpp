@@ -18,6 +18,12 @@ HANDLE CreateTick(int client) {
   swprintf_s(name, kSharedTick, client);
   return CreateEventW(nullptr, FALSE, FALSE, name);
 }
+int64_t QpcNanoseconds() {
+  LARGE_INTEGER count, f;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&count);
+  return count.QuadPart / f.QuadPart * 1'000'000'000 + count.QuadPart % f.QuadPart * 1'000'000'000 / f.QuadPart;
+}
 }  // namespace
 
 Share::~Share() {
@@ -28,6 +34,7 @@ Share::~Share() {
     if (tick) CloseHandle(tick);
   }
   if (request_) CloseHandle(request_);
+  if (timer_) CloseHandle(timer_);
 }
 
 bool Share::Start(int input_latency, int output_latency, int mode) {
@@ -38,6 +45,7 @@ bool Share::Start(int input_latency, int output_latency, int mode) {
       if (!ticks_[i]) ticks_[i] = CreateTick(i);
       ticks &= ticks_[i] != nullptr;
     }
+    if (!timer_) timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!request_) request_ = CreateEventW(nullptr, FALSE, FALSE, kSharedRequest);
     if (memory_ && ticks && request_) shared_ = static_cast<Shared*>(MapViewOfFile(memory_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
     if (!shared_) return false;
@@ -96,9 +104,27 @@ void Share::Wake() {
   if (request_) SetEvent(request_);
 }
 
-void Share::Turn(const uint8_t* input, const uint8_t* spdif, uint8_t* output, uint64_t late, uint64_t gaps, int measured) {
+// Only for programs that kept up so far, so one that hangs costs this wait once.
+void Share::WaitForOutput(int64_t end, int64_t deadline) {
+  const auto missing = [&] {
+    for (int i = 0; i < kSharedClients; ++i) {
+      const SharedClient& client = shared_->clients[i];
+      if (had_output_[i] && client.running && client.out_end < end) return true;
+    }
+    return false;
+  };
+  while (missing() && QpcNanoseconds() < deadline) {
+    LARGE_INTEGER due;
+    due.QuadPart = -1000;  // 0.1 ms; Windows makes it up to 0.5
+    if (timer_ && SetWaitableTimerEx(timer_, &due, 0, nullptr, nullptr, nullptr, 0)) WaitForSingleObject(timer_, 2);
+    else SwitchToThread();
+  }
+}
+
+void Share::Turn(const uint8_t* input, const uint8_t* spdif, uint8_t* output, uint64_t late, uint64_t gaps, int measured, int64_t deadline) {
   if (!shared_) return;
   const int64_t position = shared_->position;
+  WaitForOutput(position + kSharedBlock, deadline);
   SharedPieces(shared_->input, position, kSharedBlock, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, input + at, bytes); });
   if (spdif) SharedPieces(shared_->spdif, position, kSharedBlock, [&](uint8_t* ring, size_t at, size_t bytes) { memcpy(ring, spdif + at, bytes); });
   int32_t sum[kSharedBlock * 2];  // limited only at the end, when everything is in

@@ -266,7 +266,7 @@ bool Engine::Prime() {
   spdif_block_.assign(static_cast<size_t>(frames_) * kFrameBytes, 0);
   inputs_in_flight_ = outputs_in_flight_ = failures_in_a_row_ = window_ = leave_out_ = 0;
   idle_fewest_ = INT_MAX;
-  last_submit_ns_ = 0;
+  last_submit_ns_ = due_ns_ = deadline_ns_ = 0;
   failure_.clear();
   for (int i = 0; i < queue_ms_ / per_transfer_ + 8; ++i) {
     transfers_.push_back(std::make_unique<probe::IsoTransfer>());
@@ -373,6 +373,11 @@ bool Engine::OnInput(probe::IsoTransfer* transfer) {
   bool failed[kMaxTransferMs];
   // Back into the queue first: the DAW's turn below may take most of a buffer's time.
   if (!Take(transfer, all, frames, failed)) return false;
+  // A transfer can come late, but not early, so the earliest ones show the pace. The extra 0.1% lets it follow a slower clock.
+  // VBoxUSB needs the next output 2 ms before its turn; 1 ms more is for being woken late.
+  const int64_t arrived = QpcNanoseconds();
+  due_ns_ = due_ns_ ? std::min(arrived, due_ns_ + per_transfer_ * 1'001'000LL) : arrived;
+  deadline_ns_ = due_ns_ + (queue_ms_ - per_transfer_ - 3) * 1'000'000LL;
   const size_t block = static_cast<size_t>(frames_) * kFrameBytes;
   for (int i = 0; i < per_transfer_; ++i) {
     uint8_t* const data = all + kMaxPacket * i;

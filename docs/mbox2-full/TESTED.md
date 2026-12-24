@@ -10,6 +10,23 @@ Other versions may work too; nobody has told us yet. **Please add yours**, also 
 
 usbip-win2 before 0.9.8.1 can crash Windows. The installer refuses it.
 
+## Stress tests on three PCs
+On 24 December 2026, with silence playing, Windows recording and an ASIO test program at 48 kHz with a buffer of 128. Meanwhile network, disk,
+memory and program starts kept the PC very busy, which makes Windows hold up the USB data. Each PC took turns of 90 seconds, three with each
+length of USB transfer. The numbers are lost recording packets + lost playback transfers.
+
+| PC | USB controller | 1 ms transfers (before `c1d3e42`) | 2 ms transfers (since) |
+|---|---|---|---|
+| Desktop, Core i7-5820K | ASMedia USB 3.1 | 147 + 159 | 0 + 0 |
+| ThinkPad X1 Carbon Gen 6, Core i7-8550U | Intel USB 3.0 | 8 + 6 | 0 + 0 |
+| Yoga 9 15IMH5, Core i9-10980HK | Intel USB 3.1 | 40 + 17 | 5 + 1 |
+
+- Compare the two lengths on one PC, not the PCs: the pauses come irregularly.
+- Only the desktop also ran `regress/stress.py` for 9 hours (2 ms transfers, a minute of heavy load every 20 minutes): no crash, no growth in
+  memory, all MIDI intact, but about 2 short losses an hour outside the heavy load. Their cause isn't known yet.
+- The laptops had about 9 minutes each. The load program isn't in this repository.
+- The cause and the fix are in [HANDOFF.md](HANDOFF.md), under "Lost sound".
+
 ## Add a line
 1. Collect the versions. In PowerShell:
    ```powershell
