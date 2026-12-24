@@ -5,6 +5,8 @@ Other versions may work too; nobody has told us yet. **Please add yours**, also 
 | Windows | PC | Mbox 2 firmware | usbipd-win | usbip-win2 | This program | What was tried | Result | Who, when |
 |---|---|---|---|---|---|---|---|---|
 | 11 Pro 24H2 | Intel, x64 | 1.38 | 5.3.0 | 0.9.8.1 | `4cc76fe` | `regress/run.py --midi`; Ableton Live 12 with an earlier version | Works. Not tried: a device on the S/PDIF input | mgrant0, December 2026 |
+| 11 Pro Insider, build 26320 | Lenovo ThinkPad X1 Carbon Gen 6, Intel USB | 1.38 | not noted | 0.9.8.1 | test build, 24 December | Playing, recording and ASIO with test programs, 15 minutes, mostly under heavy load; uninstalling | Works | mgrant0, December 2026 |
+| 11 Home, build 26300 | Lenovo Yoga 9 15IMH5, Intel USB | 1.38 | not noted | 0.9.8.1 | test build, 24 December | Playing, recording and ASIO with test programs, 15 minutes, mostly under heavy load; uninstalling | Works; a few short dropouts under heavy load | mgrant0, December 2026 |
 
 usbip-win2 before 0.9.8.1 can crash Windows. The installer refuses it.
 

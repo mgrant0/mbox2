@@ -48,7 +48,7 @@
     the old way.
   - Real Mbox 2: 7 s each at 256 and 64 with Windows playing and recording, no dropouts; all 8 reface notes at the right pitch; 1000 MIDI
     notes each way at 44.1; 12 changes in 10 s; a killed host. Windows' streams reported no break in any of it.
-  - Round trip at 44.1: 13.4 ms at 64, 22.1 at 256, calculated from the 48 kHz measurement. Live 12 (2026-12-23): the owner played,
+  - Round trip at 44.1: 18.4 ms at 64, 27.1 at 256 (since 2026-12-24), calculated from the 48 kHz measurement. Live 12 (2026-12-23): the owner played,
     recorded and switched 48, 44.1, 48 with a video running; its pitch was normal.
 - MIDI (IF6), built and tested on the sockets 2026-12-22, not yet tried in Ableton:
   - Format as in Linux ("Midiman"): groups of 3 data bytes + count; in 81 (interrupt), out 02 (bulk), one port each
@@ -203,7 +203,7 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     device's clock; the menu shows the rate it really runs at. UNTESTED WITH A REAL SOURCE: the owner has none. Checked: `sharetest`
     (inputs 3 and 4 belong to the same frames as 1 and 2), and switching on and off on the Mbox 2 with a loop cable, Windows playing. The
     loop gives an unsteady clock (47662 Hz) and full-scale bursts on inputs 3 and 4, as before; afterwards 48 kHz was clean again.
-  - Reported round trip: 12.7 ms at 64, 15.4 at 128, 20.7 at 256 (about 3 ms more than the old direct driver). Calculated from
+  - Reported round trip since 2026-12-24: 17.7 ms at 64, 20.4 at 128, 25.7 at 256 (5 ms more than before, for the reasons below). Calculated from
     the old cable measurement, NOT measured with a cable since. HKCU\Software\Mbox2Usb AheadFrames changes the reserve.
   - `sharetest` (no Mbox 2 needed): every sample at exactly that delay, also after a 200 ms stall. Real Mbox 2: 32 s at 64-256 with
     up to 60% load, together with Windows playback and recording: no dropouts; 1000 MIDI notes each way during ASIO intact. asiotest's
@@ -218,6 +218,19 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - `notes.py` plays the reface CS over USB and checks asiotest's recording: all 8 notes on both inputs at 64 and 256.
     `sharewatch.py` watches a running session from outside and tells which side is late.
   - Losing the Mbox 2 makes the driver ask the host for a reset. Untried: hours of use, uninstall.ps1 with the driver.
+- Lost sound, found and mostly fixed on 2026-12-24:
+  - Cause: Windows sometimes holds up USB completions for 5 to 15 ms. Traces (WPR) show two reasons: VBoxUSB releasing the memory of finished
+    transfers, and network work on the same processor. Windows gives the USB hardware only about 5 transfers at a time, however many are
+    queued (inferred: with 1 ms transfers, lost packets = length of the pause in ms - 5, with 14 to 17 waiting; no documentation found).
+  - VBoxUSB reports the packets that missed their turn as OK: input keeps the length asked for (296, not a multiple of 6) and the buffer isn't
+    written; output has the transfer's length 0. Output lost this way wasn't counted before.
+  - Fix: 2 ms per transfer (HKCU\Software\Mbox2Usb TransferMs, 1 to 4) and SafetyMs 6 instead of 3. With 4 ms no packet was lost either, but
+    programs with small buffers couldn't keep up, as several buffers come at once.
+  - Heavy load (network, disk, memory, starting programs), lost packets in + transfers out: this PC 147+159 with 1 ms, 0 with 2 ms; ThinkPad X1
+    Carbon 8+6 and 0; Yoga 9i 40+17 and 5+1, those within 0.1 s of three pauses of 8 to 11 ms.
+  - Open: a pause above about 10 ms still loses sound. After a pause the engine catches up faster than an ASIO program can answer, so that
+    program can be late although the USB side lost nothing. In 9 hours of `stress.py` with a minute of heavy load every 20 minutes: about 2
+    short losses an hour outside the load, cause not established. No crash, nothing growing, all MIDI intact.
 - USB ID: 1209:DB02 requested on 2026-12-23, https://github.com/pidcodes/pidcodes.github.com/pull/1487. Use it only once that is merged:
   `device.h`, `auto.cpp` (VirtualPresent) and `linuxtest.py`. Windows then makes new sound device entries.
 - Before a release: a USB ID of our own (1209:0003 is a pid.codes test ID; theirs are free for open source), GPL-3 like

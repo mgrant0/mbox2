@@ -362,8 +362,8 @@ int Run(double seconds, long frames, const std::wstring& record_path) {
     }
     if (g_position >= total) break;
   }
+  const double elapsed = static_cast<double>(Now() - begin) / g_qpc_frequency.QuadPart;  // before stop(), which takes a while
   g_driver->stop();
-  const double elapsed = static_cast<double>(Now() - begin) / g_qpc_frequency.QuadPart;
   StreamStats s;
   g_driver->future(mbox2::asio::kFutureGetStats, &s);
   g_driver->getLatencies(&in_lat, &out_lat);

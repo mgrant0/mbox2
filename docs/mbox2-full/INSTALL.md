@@ -5,7 +5,7 @@ Makes a full-size Digidesign Mbox 2 a standard Windows sound and MIDI device, fo
 **What works:** the main outputs, line/mic/instrument inputs 1 and 2, and both MIDI sockets, at 24-bit, 44.1 or 48 kHz.
 **Built, but not tested with a real device:** [S/PDIF input](#recording-from-spdif).
 **Tested only with test programs, not real music programs:** the 32-bit ASIO driver, and several ASIO programs at a time.
-**Limits:** the Mbox 2 can't do more than 48 kHz.
+**Limits:** the Mbox 2 can't do more than 48 kHz. Very short dropouts are still possible, mostly while the PC is very busy.
 
 **In a music program** (Ableton Live and so on), choose the ASIO driver "Mbox 2" and 44.1 or 48 kHz. Windows sound and MIDI keep working
 meanwhile. Up to eight programs can use the ASIO driver at the same time, 64-bit or 32-bit. The Mbox 2 has one clock, so they
@@ -55,6 +55,12 @@ on or off. Set that device to 44.1 or 48 kHz. Don't connect the Mbox 2's own S/P
 - **It isn't there:** the reason is on the last lines of the log. Open it with
   ```powershell
   notepad $env:LOCALAPPDATA\Mbox2Usb\driver.log
+  ```
+- **Sound drops out:** lines with "closed after" in that log say how often the output ran dry and how much input was lost since the Mbox 2
+  was opened. In a music program, try a larger buffer first. If it still happens, a larger safety margin can help, at the cost of as many
+  milliseconds more delay. This sets 10 instead of 6 (20 at most); sign out and in again afterwards:
+  ```powershell
+  New-Item HKCU:\Software\Mbox2Usb -ErrorAction SilentlyContinue; Set-ItemProperty HKCU:\Software\Mbox2Usb SafetyMs 10 -Type DWord
   ```
 - **WSL or a virtual machine is using the Mbox 2:** only one program can have it at a time.
 

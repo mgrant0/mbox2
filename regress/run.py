@@ -33,14 +33,18 @@ def lines(name, result):  # a test that prints ok and FAIL itself
 def asio(seconds, rate, buffer, folder=BUILD, *more):
     return start(exe('asiotest', folder), '--registered', 'run', seconds, '--rate', rate, '--buffer', buffer, '--signal', 'silence', *more)
 def asio_ok(result):  # (whether nothing was lost, what to print)
-    text, _ = result; ran = re.search(r'ran .*?: (\d+) callbacks \(([\d.]+) expected\)', text)
+    text, code = result; ran = re.search(r'ran .*?: (\d+) callbacks \(([\d.]+) expected\)', text)
     d = re.search(r'driver: \d+ periods, (\d+) input underruns, (\d+) input waits, (\d+) dropped, (\d+) realigned, (\d+) capture gaps, (\d+) late', text)
     if not ran or not d: return False, last(text)
-    lost = sum(map(int, d.groups())); return not lost and abs(int(ran[1]) - float(ran[2])) < 5 + .02 * float(ran[2]), f'{ran[1]} buffers, {lost} troubles'
+    under, own, dropped, realigned, gaps, late = map(int, d.groups())  # `late` has `own` in it
+    found = [f'{n} {what}' for n, what in ((own, 'times this program was late'), (late - own, 'times the Mbox 2 ran out of sound'), (gaps, 'ms of input lost'), (dropped, 'buffers skipped'), (under + realigned, 'others')) if n]
+    if abs(int(ran[1]) - float(ran[2])) >= 5 + .02 * float(ran[2]): found.append(f'{ran[2]} buffers expected')
+    if code: found.append(f'exit code {code}')
+    return not found, f'{ran[1]} buffers' + (': ' + ', '.join(found) if found else '')
 def play(seconds, rate): return start(exe('winplay'), 'silence', seconds, rate)
 def play_ok(result):
     text, code = result; m = re.search(r'(\d+) over 1.5 periods; Windows sees the device run at ([\d.]+)', text)
-    return bool(m) and not code and not int(m[1]), f'{m[2]} Hz' if m else last(text)
+    return bool(m) and not code and not int(m[1]), (f'{m[1]} times Windows asked late, ' * (m[1] != '0') + f'{m[2]} Hz') if m else last(text)
 def record(seconds, *more): return start(exe('winrec'), 'level', seconds, *more)
 def record_ok(result):
     text, code = result; line = next((l for l in text.splitlines() if l.startswith(('ok', 'FAIL'))), last(text)); return not code and line.startswith('ok'), line[6:]

@@ -8,7 +8,9 @@
 //
 // The rest of the latency is the number of output packets in flight. VBoxUSB picks the USB frame numbers and doesn't
 // tell them, so that number can come out 1 ms off at the start and higher after a stall. The engine measures it (Align)
-// and adds or leaves out whole packets until it is exactly queue_ms_, before Open() returns and after every stall.
+// and adds or leaves out whole transfers until it is exactly queue_ms_, before Open() returns and after every stall.
+//
+// Each transfer carries several packets (HKCU\Software\Mbox2Usb TransferMs): engine.cpp says why.
 //
 // Clock: an input interface's alternate setting picks it, and the one selected last wins. On 3 the Mbox 2 runs on its
 // own clock and its S/PDIF input (interface 5) is muted. On 2 it follows whatever is connected to S/PDIF in, and the
@@ -74,11 +76,11 @@ class Engine {
   void Run();
   int QueueMs(int frames) const;
   bool Prime();
-  bool SubmitOutput(const uint8_t* data, int frames);
+  bool SubmitOutput(const uint8_t* data, const int* frames);
   bool OnInput(probe::IsoTransfer* transfer);
   bool OnSpdif(probe::IsoTransfer* transfer);
   bool Take(probe::IsoTransfer* transfer, uint8_t* data, int* frames, bool* failed);
-  bool Advance(const uint8_t* data, int frames);
+  bool Send(const int* frames);
   bool Align();
   void Block();
   void Drain(bool keep_midi);
@@ -100,6 +102,7 @@ class Engine {
   Client* client_ = nullptr;
   int frames_ = 0;
   int hz_ = kRate, nominal_ = kRate / 1000;  // the latter: whole frames per packet
+  int per_transfer_ = 1;  // packets in each audio transfer
   int queue_ms_ = 0;  // output packets kept in flight
   bool spdif_ = false;  // interface 5 is streaming
 

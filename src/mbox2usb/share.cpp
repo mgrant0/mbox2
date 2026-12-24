@@ -47,6 +47,7 @@ bool Share::Start(int input_latency, int output_latency, int mode) {
   shared_->output_latency = output_latency;
   shared_->mode = mode;
   shared_->measured = 0;
+  shared_->device_late = shared_->device_gaps = 0;  // the engine counts from 0 again; before `alive`, as drivers start from these
   std::fill(std::begin(had_output_), std::end(had_output_), false);
   ++shared_->session;
   shared_->alive = 1;

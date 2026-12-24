@@ -211,6 +211,26 @@ bool Loud() {
   return cancelled && limited;
 }
 
+// A session with troubles, then a new one: a driver that starts before its first turn mustn't count from the old numbers.
+bool Fresh() {
+  mbox2usb::Share share;
+  Link link;
+  Host host;
+  std::string error;
+  uint8_t none[kTurnBytes] = {}, output[kTurnBytes] = {};
+  share.Start(0, 0, SharedMode(48000, false));
+  share.Turn(none, none, output, 7, 9, 48000);
+  share.Switching();
+  share.Start(0, 0, SharedMode(48000, false));
+  const bool opened = link.Open(64, 48000, false, &host, &error);
+  if (opened) link.Start();
+  share.Turn(none, none, output, 0, 0, 48000);
+  const StreamStats stats = opened ? link.stats() : StreamStats{};
+  const bool ok = opened && !stats.late_periods && !stats.capture_gaps;
+  printf("%s  a new session counts troubles from 0\n", ok ? "ok  " : "FAIL");
+  return ok;
+}
+
 // The program's side of a change of mode, as in bridge.cpp.
 bool Agree() {
   bool all = true;
@@ -284,7 +304,7 @@ int main(int argc, char** argv) {
   SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
   bool ok = true;
   if (argc == 2) {  // `together`: only the programs together
-    ok = Loud() && Together();
+    ok = Fresh() && Loud() && Together();
     return Agree() && ok ? 0 : 1;
   }
   if (argc == 4) {
@@ -300,6 +320,7 @@ int main(int argc, char** argv) {
   ok &= Case("buffer 128 with Windows' audio", 128, 0, false, 12345, false);
   ok &= Case("buffer 128, host stalls 200 ms", 128, 0, true, 0, true);
   ok &= Case("buffer 64, host stalls 200 ms", 64, 0, true, 0, true);
+  ok &= Fresh();
   ok &= Loud();
   ok &= Together();
   ok &= Agree();

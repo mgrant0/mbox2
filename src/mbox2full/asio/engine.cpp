@@ -17,7 +17,10 @@ constexpr uint8_t kOutEndpoint = 0x03, kInEndpoint = 0x85, kSpdifEndpoint = 0x86
 constexpr int kSpdifDelay = 96;  // frames of silence the S/PDIF FIFO starts with
 constexpr uint16_t kMaxPacket = 296;
 constexpr int kMaxPacketFrames = 49;
-constexpr int kDefaultSafetyMs = 3;
+constexpr int kDefaultSafetyMs = 6;   // Windows sometimes holds up the USB data for 4 to 6 ms, even on a quiet PC
+// Windows gives the USB hardware only about 5 transfers at a time, however many are queued, and VBoxUSB reports the packets
+// that miss their turn as sent. So a hold-up of 6 ms loses sound with transfers of 1 ms, but not with longer ones.
+constexpr int kDefaultTransferMs = 2, kMaxTransferMs = 4;
 constexpr int kInputSpare = 10;     // input packets queued beyond the output's, so a stall costs no input
 constexpr int kWarmupPackets = 20;  // the first packets may be empty while the device starts
 constexpr int kAlignWindow = 32;
@@ -55,7 +58,11 @@ void SwapBytes(uint8_t* data, size_t bytes) {
 // Converter and USB delays the engine can't see. Their sum, 177 frames, was measured with a cable from Mon Out L to
 // line input 1 (asiotest --signal chirp): the same to the frame for every sweep, at every buffer size tried. How
 // it divides between input and output is a guess, but aligning recordings only depends on the sum.
-int Engine::QueueMs(int frames) const { return (frames + nominal_ - 1) / nominal_ + Setting(L"SafetyMs", kDefaultSafetyMs, 1, 20); }
+int Engine::QueueMs(int frames) const {
+  const int n = Setting(L"TransferMs", kDefaultTransferMs, 1, kMaxTransferMs);
+  const int ms = (frames + nominal_ - 1) / nominal_ + Setting(L"SafetyMs", kDefaultSafetyMs, 1, 20) + n - 1;
+  return (ms + n - 1) / n * n;  // whole transfers
+}
 int Engine::input_latency(int frames) const { return frames + Setting(L"ExtraInputFrames", 64, 0, 4800); }
 int Engine::output_latency(int frames) const {
   return QueueMs(frames) * hz_ / 1000 + Setting(L"ExtraOutputFrames", 113, 0, 4800);
@@ -127,7 +134,9 @@ bool Engine::Stream(Clock clock, std::string* error) {
       !device_.SelectAlternate(kInInterface, follow ? kFollowSpdif : kInternalClock, error)) {
     return false;
   }
+  per_transfer_ = Setting(L"TransferMs", kDefaultTransferMs, 1, kMaxTransferMs);
   queue_ms_ = QueueMs(frames_);
+  Log("%d ms per transfer, %d ms queued", per_transfer_, queue_ms_);
   quit_ = lost_ = streaming_ = false;
   running_ = false;
   position_ = 0;
@@ -222,7 +231,14 @@ void Engine::Run() {
     } else {
       --outputs_in_flight_;
       free_outputs_.push_back(transfer);
-      if (status != ERROR_SUCCESS || transfer->urb.error || transfer->urb.packets[0].status) ++late_;
+      bool bad = status != ERROR_SUCCESS || transfer->urb.error;
+      uint64_t bytes = 0;
+      for (int i = 0; i < per_transfer_; ++i) {
+        bad = bad || transfer->urb.packets[i].status;
+        bytes += transfer->urb.packets[i].length;
+      }
+      bad = bad || transfer->urb.length != bytes;  // never sent, though the status is OK
+      if (bad) ++late_;
     }
   }
   Drain(keep_midi_ && ok);
@@ -243,7 +259,7 @@ bool Engine::Prime() {
   free_outputs_.clear();
   input_.clear();
   input_.reserve(static_cast<size_t>(frames_ + 2 * kMaxPacketFrames) * kFrameBytes);
-  output_.reserve(static_cast<size_t>(2 * frames_ + 2 * kMaxPacketFrames) * kFrameBytes);
+  output_.reserve(static_cast<size_t>(2 * frames_ + (kMaxTransferMs + 1) * kMaxPacketFrames) * kFrameBytes);
   output_.assign(static_cast<size_t>(frames_) * kFrameBytes, 0);
   block_out_.assign(static_cast<size_t>(frames_) * kFrameBytes, 0);
   spdif_fifo_.assign(static_cast<size_t>(kSpdifDelay) * kFrameBytes, 0);
@@ -252,21 +268,21 @@ bool Engine::Prime() {
   idle_fewest_ = INT_MAX;
   last_submit_ns_ = 0;
   failure_.clear();
-  for (int i = 0; i < queue_ms_ + 8; ++i) {
+  for (int i = 0; i < queue_ms_ / per_transfer_ + 8; ++i) {
     transfers_.push_back(std::make_unique<probe::IsoTransfer>());
     transfers_.back()->address = kOutEndpoint;
-    transfers_.back()->data.resize(kMaxPacket);
+    transfers_.back()->data.resize(size_t{kMaxPacket} * per_transfer_);
     free_outputs_.push_back(transfers_.back().get());
   }
-  for (int i = 0; i < queue_ms_; ++i) {
-    if (!SubmitOutput(nullptr, nominal_)) return false;
+  for (int i = 0; i < queue_ms_ / per_transfer_; ++i) {
+    if (!SubmitOutput(nullptr, nullptr)) return false;
   }
-  for (int i = 0; i < queue_ms_ + kInputSpare; ++i) {
+  for (int i = 0; i < (queue_ms_ + kInputSpare + per_transfer_ - 1) / per_transfer_; ++i) {
     for (uint8_t endpoint : {kInEndpoint, kSpdifEndpoint}) {
       if (endpoint == kSpdifEndpoint && !spdif_) continue;
       transfers_.push_back(std::make_unique<probe::IsoTransfer>());
       transfers_.back()->address = endpoint;
-      if (!device_.SubmitIn(transfers_.back().get(), kMaxPacket, 1, &failure_)) return false;
+      if (!device_.SubmitIn(transfers_.back().get(), kMaxPacket, per_transfer_, &failure_)) return false;
       ++inputs_in_flight_;
     }
   }
@@ -289,21 +305,26 @@ bool Engine::Prime() {
   return true;
 }
 
-// One 1 ms packet; silence if data is null.
-bool Engine::SubmitOutput(const uint8_t* data, int frames) {
+// One transfer of 1 ms packets with this many frames each; silence if data is null.
+bool Engine::SubmitOutput(const uint8_t* data, const int* frames) {
   if (free_outputs_.empty()) return true;
   probe::IsoTransfer* transfer = free_outputs_.back();
   free_outputs_.pop_back();
-  const uint32_t bytes = static_cast<uint32_t>(frames * kFrameBytes);
+  transfer->urb = probe::Urb{};
+  uint32_t bytes = 0;
+  for (int i = 0; i < per_transfer_; ++i) {
+    probe::IsoPacket& packet = transfer->urb.packets[i];
+    packet.offset = static_cast<uint16_t>(bytes);
+    packet.length = static_cast<uint16_t>((data ? frames[i] : nominal_) * kFrameBytes);
+    bytes += packet.length;
+  }
   if (data) {
     std::copy(data, data + bytes, transfer->data.begin());
     SwapBytes(transfer->data.data(), bytes);
   } else {
     std::fill(transfer->data.begin(), transfer->data.end(), uint8_t{0});
   }
-  transfer->urb = probe::Urb{};
-  transfer->urb.packets[0].length = static_cast<uint16_t>(bytes);
-  if (!device_.SubmitOut(transfer, bytes, 1, &failure_)) {
+  if (!device_.SubmitOut(transfer, bytes, per_transfer_, &failure_)) {
     free_outputs_.push_back(transfer);
     return false;
   }
@@ -311,74 +332,83 @@ bool Engine::SubmitOutput(const uint8_t* data, int frames) {
   return true;
 }
 
-// Copies an input packet's audio (*frames is 0 if there is none) and puts the transfer back into the queue.
+// Copies the audio of an input transfer's packets, kMaxPacket bytes apart (their frames are 0 if there is none), and puts
+// the transfer back into the queue.
 bool Engine::Take(probe::IsoTransfer* transfer, uint8_t* data, int* frames, bool* failed) {
-  *frames = 0;
-  const probe::IsoPacket& packet = transfer->urb.packets[0];
-  *failed = transfer->urb.error || packet.status;
-  if (!*failed && packet.length % kFrameBytes == 0 && packet.length <= kMaxPacketFrames * kFrameBytes) {
-    *frames = packet.length / kFrameBytes;
-    std::copy_n(transfer->data.begin(), packet.length, data);
-    SwapBytes(data, packet.length);
+  for (int i = 0; i < per_transfer_; ++i, data += kMaxPacket) {
+    frames[i] = 0;
+    const probe::IsoPacket& packet = transfer->urb.packets[i];
+    failed[i] = transfer->urb.error || packet.status;
+    if (!failed[i] && packet.length % kFrameBytes == 0 && packet.length <= kMaxPacketFrames * kFrameBytes) {
+      frames[i] = packet.length / kFrameBytes;
+      std::copy_n(transfer->data.begin() + kMaxPacket * i, packet.length, data);
+      SwapBytes(data, packet.length);
+    }
   }
-  if (!device_.SubmitIn(transfer, kMaxPacket, 1, &failure_)) return false;
+  if (!device_.SubmitIn(transfer, kMaxPacket, per_transfer_, &failure_)) return false;
   ++inputs_in_flight_;
   return true;
 }
 
 bool Engine::OnSpdif(probe::IsoTransfer* transfer) {
-  uint8_t data[kMaxPacket];
-  int frames = 0;
-  bool failed = false;
-  if (!Take(transfer, data, &frames, &failed)) return false;
-  if (!frames) {
-    if (packets_ > kWarmupPackets) ++gaps_;
-    std::fill(std::begin(data), std::end(data), uint8_t{0});
-    frames = nominal_;
+  uint8_t all[kMaxPacket * kMaxTransferMs];
+  int frames[kMaxTransferMs];
+  bool failed[kMaxTransferMs];
+  if (!Take(transfer, all, frames, failed)) return false;
+  for (int i = 0; i < per_transfer_; ++i) {
+    uint8_t* const data = all + kMaxPacket * i;
+    if (!frames[i]) {
+      if (packets_ > kWarmupPackets) ++gaps_;
+      std::fill(data, data + kMaxPacket, uint8_t{0});
+      frames[i] = nominal_;
+    }
+    spdif_fifo_.insert(spdif_fifo_.end(), data, data + frames[i] * kFrameBytes);
   }
-  spdif_fifo_.insert(spdif_fifo_.end(), data, data + frames * kFrameBytes);
   return true;
 }
 
 bool Engine::OnInput(probe::IsoTransfer* transfer) {
-  uint8_t data[kMaxPacket];
-  int frames = 0;
-  bool failed = false;
+  uint8_t all[kMaxPacket * kMaxTransferMs];
+  int frames[kMaxTransferMs];
+  bool failed[kMaxTransferMs];
   // Back into the queue first: the DAW's turn below may take most of a buffer's time.
-  if (!Take(transfer, data, &frames, &failed)) return false;
-  failures_in_a_row_ = failed ? failures_in_a_row_ + 1 : 0;
-  if (failures_in_a_row_ >= kLostAfter) {
-    failure_ = "the Mbox 2 stopped answering";
-    return false;
+  if (!Take(transfer, all, frames, failed)) return false;
+  const size_t block = static_cast<size_t>(frames_) * kFrameBytes;
+  for (int i = 0; i < per_transfer_; ++i) {
+    uint8_t* const data = all + kMaxPacket * i;
+    failures_in_a_row_ = failed[i] ? failures_in_a_row_ + 1 : 0;
+    if (failures_in_a_row_ >= kLostAfter) {
+      failure_ = "the Mbox 2 stopped answering";
+      return false;
+    }
+    const uint64_t count = ++packets_;
+    if (!frames[i]) {  // lost: silence of the usual length keeps the timing
+      if (count > kWarmupPackets) ++gaps_;
+      std::fill(data, data + kMaxPacket, uint8_t{0});
+      frames[i] = nominal_;
+    }
+    frames_this_second_ += frames[i];
+    if (count % 1000 == 0) {
+      measured_ = frames_this_second_;
+      frames_this_second_ = 0;
+    }
+    input_.insert(input_.end(), data, data + frames[i] * kFrameBytes);
+    while (input_.size() >= block) Block();
   }
-
-  const uint64_t count = ++packets_;
-  if (!frames) {  // lost: silence of the usual length keeps the timing
-    if (count > kWarmupPackets) ++gaps_;
-    std::fill(std::begin(data), std::end(data), uint8_t{0});
-    frames = nominal_;
-  }
-  frames_this_second_ += frames;
-  if (count % 1000 == 0) {
-    measured_ = frames_this_second_;
-    frames_this_second_ = 0;
-  }
-  return Advance(data, frames);
+  return Send(frames);
 }
 
-bool Engine::Advance(const uint8_t* data, int frames) {
-  const size_t bytes = static_cast<size_t>(frames) * kFrameBytes;
-  const size_t block = static_cast<size_t>(frames_) * kFrameBytes;
-  input_.insert(input_.end(), data, data + bytes);
-  while (input_.size() >= block) Block();
-
+// Answers an input transfer with an output transfer of the same packet sizes.
+bool Engine::Send(const int* frames) {
+  size_t bytes = 0;
+  for (int i = 0; i < per_transfer_; ++i) bytes += static_cast<size_t>(frames[i]) * kFrameBytes;
   bool ok = true;
   // Judged by the clock: after a stall the outputs' completions are still waiting behind this input's, so
   // outputs_in_flight_ looks full although the device has run out.
   const int64_t now = QpcNanoseconds();
   if (last_submit_ns_ && now - last_submit_ns_ > (queue_ms_ - 1) * 1'000'000LL) ++late_;
   last_submit_ns_ = now;
-  if (leave_out_ > 0 || outputs_in_flight_ > queue_ms_ + 2) {  // the latter: catching up after a stall
+  if (leave_out_ > 0 || outputs_in_flight_ > queue_ms_ / per_transfer_ + 2) {  // the latter: catching up after a stall
     ++dropped_;
     if (leave_out_ > 0) --leave_out_;
   } else {
@@ -390,7 +420,7 @@ bool Engine::Advance(const uint8_t* data, int frames) {
 }
 
 bool Engine::Align() {
-  const int off = idle_fewest_ == INT_MAX ? 0 : idle_fewest_ - queue_ms_;
+  const int off = idle_fewest_ == INT_MAX ? 0 : idle_fewest_ - queue_ms_ / per_transfer_;
   const bool measured = idle_fewest_ != INT_MAX;
   idle_fewest_ = INT_MAX;
   window_ = 0;
@@ -401,7 +431,7 @@ bool Engine::Align() {
   }
   leave_out_ = std::max(off, 0);
   for (int i = off; i < 0; ++i) {
-    if (!SubmitOutput(nullptr, nominal_)) return false;
+    if (!SubmitOutput(nullptr, nullptr)) return false;
     ++added_;
   }
   return true;
