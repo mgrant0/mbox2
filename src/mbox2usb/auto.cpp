@@ -271,7 +271,7 @@ int RunAuto(const AutoOptions& options) {
         }
         const ULONGLONG since = GetTickCount64() - asked_at;
         if (asked_at && since < kSocketWait) wait = std::min(wait, static_cast<DWORD>(kSocketWait - since));  // its driver starting wakes this
-        else Say("waiting: the Mbox 2 is in a USB socket that isn't set up. Use the previous one, or run the installer again.");
+        else Say("waiting: this USB socket couldn't be set up. Unplug the Mbox 2, wait 10 seconds and plug it in again. If that doesn't help, run the installer again.");
         continue;
       }
     }
