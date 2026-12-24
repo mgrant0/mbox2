@@ -13,39 +13,36 @@ usbip-win2 before 0.9.8.1 can crash Windows. The installer refuses it.
 ## Small dropouts
 Very short ones can happen now and then, mostly while the PC is very busy. Other USB audio interfaces have them too: with the same heavy load on
 the same PC, a Focusrite Scarlett Solo with Focusrite's own driver also dropped out a few times at a buffer of 128. In that short test, neither
-lost anything at 256, so a larger buffer in your music program can help. [The numbers](#next-to-a-focusrite-scarlett-solo).
+lost anything at 256, so a larger buffer in your music program can help.
 
-## Stress tests on three PCs
-On 24 December 2026, with silence playing, Windows recording and an ASIO test program at 48 kHz with a buffer of 128. Meanwhile network, disk,
-memory and program starts kept the PC very busy, which makes Windows hold up the USB data. Each PC took turns of 90 seconds, three with each
-length of USB transfer. The numbers are lost recording packets + lost playback transfers.
+### Under heavy load
+Network, disk, memory and program starts kept each PC far busier than normal use, for 4.5 minutes. Meanwhile Windows played and recorded, and so
+did an ASIO program with a buffer of 128, at 48 kHz. A packet is 1 ms of sound going in, or 2 ms going out.
 
-| PC | USB controller | 1 ms transfers (before `c1d3e42`) | 2 ms transfers (since) |
-|---|---|---|---|
-| Desktop, Core i7-5820K | ASMedia USB 3.1 | 147 + 159 | 0 + 0 |
-| ThinkPad X1 Carbon Gen 6, Core i7-8550U | Intel USB 3.0 | 8 + 6 | 0 + 0 |
-| Yoga 9 15IMH5, Core i9-10980HK | Intel USB 3.1 | 40 + 17 | 5 + 1 |
+| PC | Lost packets |
+|---|---|
+| Desktop, Core i7-5820K | 0 |
+| ThinkPad X1 Carbon Gen 6, Core i7-8550U | 0 |
+| Yoga 9 15IMH5, Core i9-10980HK | 6 |
 
-- Compare the two lengths on one PC, not the PCs: the pauses come irregularly.
-- Only the desktop also ran `regress/stress.py` for 9 hours (2 ms transfers, a minute of heavy load every 20 minutes): no crash, no growth in
-  memory, all MIDI intact, but about 2 short losses an hour outside the heavy load. Their cause isn't known yet.
-- The laptops had about 9 minutes each. The load program isn't in this repository.
-- The cause and the fix are in [HANDOFF.md](HANDOFF.md), under "Lost sound".
+### Over 9 hours
+On the desktop, playing, recording and MIDI, with a minute of heavy load every 20 minutes: about 2 losses of 1 or 2 ms an hour outside the heavy
+load. All MIDI arrived, nothing crashed, and the program's memory use didn't grow.
 
-## Next to a Focusrite Scarlett Solo
-On 24 December 2026, on the desktop above: a Scarlett Solo (4th Gen, Focusrite's ASIO driver) and the Mbox 2 (`b9f70ac`) playing at the same time at
-48 kHz, under the same heavy load.
+### Next to a Focusrite Scarlett Solo
+A Scarlett Solo (4th Gen) and the Mbox 2 playing at the same time on the desktop, at 48 kHz:
 
 | Buffer | Scarlett: moments with a dropout | Mbox 2: lost packets |
 |---|---|---|
 | 128, no load, 45 s | 0 | 0 |
-| 128, heavy load, 2 x 45 s | 5 | 3 |
-| 256, heavy load, 2 x 45 s | 0 | 0 |
+| 128, heavy load, 90 s | 5 | 3 |
+| 256, heavy load, 90 s | 0 | 0 |
 
-- This isn't a ranking: it's short, and the two are counted differently. The Scarlett's sound was checked through its loopback; the Mbox 2's
-  losses are the ones its driver counted.
-- At 128 the Scarlett reports a round trip of 14.5 ms and the Mbox 2 20.4 ms, so the Scarlett has less in reserve. At 256 both are about 26 ms.
-- Just before, with the same load but without the Scarlett playing, the Mbox 2 lost 3 packets in one of two 45-second runs at 256.
+This isn't a ranking: it's short, and the two are counted differently. At 128 the Scarlett also has less in reserve: it reports a round trip of
+14.5 ms, the Mbox 2 20.4 ms. At 256 both are about 26 ms. In another 90 seconds of heavy load at 256, without the Scarlett playing, the Mbox 2
+lost 3 packets.
+
+All of this was measured on 23 and 24 December 2026. The technical background is in [HANDOFF.md](HANDOFF.md), under "Lost sound".
 
 ## Tell us about yours
 1. Use the Mbox 2 for a while with your own programs, or run the [tests](../../regress/README.md).
