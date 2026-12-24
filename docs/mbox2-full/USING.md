@@ -1,11 +1,21 @@
 # Using it
 
-## Choosing the Mbox 2
-- **In Windows:** choose **Speakers (Mbox 2)** and **Line (Mbox 2)** in the sound settings.
-- **In a music program** (Ableton Live and so on): choose the ASIO driver **Mbox 2**. Windows sound and MIDI keep working meanwhile. Up to
-  eight programs can use the ASIO driver at the same time, 64-bit or 32-bit. The Mbox 2 has one clock, so they must all use the same
-  sample rate: the first one decides.
-- **MIDI:** the Mbox 2's MIDI sockets are called **Mbox 2** in every program.
+## Using it in Windows
+The Mbox 2 works like any other sound device, in every program: browsers, video calls, players, recorders. Open Settings > System > Sound:
+- **Output:** choose **Speakers (Mbox 2)** to hear Windows' sound through it.
+- **Input:** choose **Line (Mbox 2)** to use what is plugged into inputs 1 and 2, such as a microphone or an instrument. Input 1 is the left
+  channel, input 2 the right one.
+
+That makes them the default devices. Many programs also let you choose them in their own settings.
+
+**MIDI:** the Mbox 2's MIDI sockets are called **Mbox 2** in every program.
+
+## Using it in a music program
+Choose the ASIO driver **Mbox 2** if the program (Ableton Live and so on) has ASIO. The advantage is less delay, which matters when you play
+or sing and want to hear yourself through the program. Without ASIO, Windows sound works too, only with more delay.
+
+Windows sound and MIDI keep working meanwhile. Up to eight programs can use the ASIO driver at the same time, 64-bit or 32-bit. The Mbox 2
+has one clock, so they must all use the same sample rate: the first one decides.
 
 ## 44.1 or 48 kHz
 The Mbox 2 can't do more than 48 kHz.
