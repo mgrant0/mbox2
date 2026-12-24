@@ -62,11 +62,39 @@ powershell -ExecutionPolicy Bypass -File src/mbox2usb/package.ps1 -Version test
 The `build-x86` lines make the ASIO driver for 32-bit programs. The last line starts the installer you built. For ARM, `.github/workflows/build.yml` shows the extra steps.
 
 ## How it works
-A small program talks to the Mbox 2 through VirtualBox's signed USB driver
-([usbipd-win](https://github.com/dorssel/usbipd-win)) and exposes it to Windows as a standard USB audio and MIDI device through a
-signed virtual USB port ([usbip-win2](https://github.com/vadimgrn/usbip-win2)). Windows' own drivers do the rest. The code is in `src/mbox2usb`, on
-the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md),
-and the tests in [regress](regress/README.md).
+```mermaid
+flowchart TB
+    mbox["Mbox 2"]
+    vbox["<b>1. USB driver</b><br/>from VirtualBox, installed by usbipd-win"]
+    ours["<b>2. Mbox 2 driver</b><br/>this project"]
+    port["<b>3. Virtual USB port</b><br/>usbip-win2"]
+    win["Windows' own USB audio and MIDI drivers"]
+    asio["ASIO driver<br/>this project"]
+    apps["Any Windows program"]
+    daw["Music programs with ASIO"]
+    mbox <-->|USB cable| vbox
+    vbox <--> ours
+    ours <--> port
+    port <--> win
+    win <--> apps
+    ours <--> asio
+    asio <--> daw
+    classDef own fill:#1f6feb,stroke:#1f6feb,color:#ffffff
+    class ours,asio own
+```
+
+Blue is this project; the rest comes from other projects and from Windows.
+
+1. **USB driver:** VirtualBox's signed driver, which [usbipd-win](https://github.com/dorssel/usbipd-win) installs, gives access to the Mbox 2.
+2. **Mbox 2 driver:** the heart of this project. It speaks the Mbox 2's own language on one side, and on the other side it looks like a
+   standard USB audio and MIDI device. It runs as an ordinary program, not inside the Windows kernel like most drivers.
+3. **Virtual USB port:** the signed driver [usbip-win2](https://github.com/vadimgrn/usbip-win2) plugs that standard device into Windows, and
+   Windows' own drivers do the rest.
+
+For less delay, music programs can skip step 3 for their sound and use the ASIO driver. MIDI always goes through Windows.
+
+The code is in `src/mbox2usb`, on the audio engine in `src/mbox2full`; technical notes are in [HANDOFF.md](docs/mbox2-full/HANDOFF.md), and
+the tests in [regress](regress/README.md).
 
 > **Got the Mbox 2 Mini?** Use the original project,
 > [ItsMeATaco/mbox2-mini-open-firmware](https://github.com/ItsMeATaco/mbox2-mini-open-firmware). This repository started from it
