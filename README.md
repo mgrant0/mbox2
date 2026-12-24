@@ -16,7 +16,7 @@ Windows 11, in any program. No Avid driver, no soldering, and the Mbox 2's firmw
 | Plug and play | Works: detects by itself when the Mbox 2 is plugged in or unplugged, in any USB port. Also reconnects after sign-in, sleep and hibernate |
 | Low delay in music programs (ASIO) | Works; tried in Ableton Live 12 (64-bit) for a short time. The 32-bit driver passed the tests here, but hasn't been tried in a music program |
 | Several ASIO programs at a time | Works with test programs. Ableton Live works on its own, but hasn't been tried together with a second music program. They must all use the same sample rate |
-| S/PDIF output | Works, same sound as the main outputs |
+| S/PDIF output | Works, in Windows and in ASIO programs. It always carries the same sound as the main outputs |
 | S/PDIF input, in Windows and in ASIO programs | Built, but not tested with a real device yet |
 
 **Every known function of the Mbox 2 is supported.** Still to be tried with the real equipment:
