@@ -1,6 +1,6 @@
 # Independent review of Mbox 2 on Windows
 
-*Codex · 23 December 2026 · Reviewed through `acb78c8`*
+*Codex · 25 December 2026 · Reviewed through `30a14cb`*
 
 I've reviewed the architecture, USB communication, audio engine, ASIO implementation, MIDI handling, sample-rate conversion, automatic reconnection, installer and build workflow.
 
@@ -8,7 +8,9 @@ My overall impression is that this is a clever and surprisingly mature solution 
 
 **I would keep this architecture.** Its biggest strength is that one process owns the Mbox while ordinary Windows applications and low-latency music software can use it together. The project also makes unusually good use of simulated hardware and numerical tests to check individual parts of the design.
 
-I would keep the experimental label until there is more evidence from other PCs and long recording sessions. The [tested configurations](docs/mbox2-full/TESTED.md) are a good starting point for anyone considering installation. The [open questions](#current-concerns-and-further-testing) follow the general review.
+The strongest new evidence comes from [nine hours of stress testing, comparisons on three PCs and deliberate timing faults](#stress-testing-and-what-it-shows). The project also demonstrated sample-for-sample agreement between Windows and ASIO recordings from a real digital source.
+
+**I would use this driver today for everyday audio, MIDI and home recording.** The [comparison with a Focusrite Scarlett Solo](#comparison-with-a-scarlett-solo) puts the occasional dropouts under heavy load in perspective. The [tested configurations](docs/mbox2-full/TESTED.md) are a good starting point for anyone considering installation. The [open questions](#current-concerns-and-further-testing) follow the general review.
 
 ## How it works
 
@@ -98,13 +100,17 @@ The engine receives USB audio packets, maintains queues of pending transfers and
 | 44.1 kHz | 1.45 ms |
 | 48 kHz | 1.33 ms |
 
-The engine measures the actual incoming rate and manages playback queues to accommodate timing differences.
+The [engine](src/mbox2full/asio/engine.cpp#L370) measures the incoming rate and matches each outgoing USB packet to the corresponding input packet size. This matters at 44.1 kHz, where a millisecond contains 44.1 frames on average and the hardware must vary the number of whole frames it sends.
+
+There are three different units here. The Mbox sends a packet every millisecond. The driver now groups two packets into each USB transfer by default. The bridge still works in 64-frame blocks. A music program chooses its own buffer size independently.
+
+With the default six-millisecond safety margin, the [output queue calculation](src/mbox2full/asio/engine.cpp#L61) reserves ten milliseconds at either rate. That gives Windows more time to deliver USB completions, at the cost of additional monitoring latency.
 
 The bridge then distributes the captured audio, collects playback audio and mixes in the ASIO clients.
 
 These block durations are only part of the round-trip latency. The hardware queues and the music application's buffer size also contribute.
 
-I particularly like the way the [USB/IP writer](src/mbox2usb/server.cpp#L232) handles a slow virtual port. It takes a batch of replies, releases the shared lock and then sends the data. The physical audio thread can keep serving ASIO while the writer waits for Windows. A queue limit and a send timeout let the bridge drop a stalled connection.
+I particularly like the way the [USB/IP writer](src/mbox2usb/server.cpp#L233) handles a slow virtual port. It takes a batch of replies, releases the shared lock and then sends the data. The physical audio thread can keep serving ASIO while the writer waits for Windows. A queue limit and a send timeout let the bridge drop a stalled connection.
 
 ### How ASIO works
 
@@ -128,7 +134,7 @@ The bridge combines their playback with ordinary Windows playback.
 
 This is a particularly good architectural decision because a single process owns the physical hardware. Individual ASIO applications do not have to negotiate access to the USB device themselves.
 
-The [mixer](src/mbox2usb/share.cpp#L98) adds all sources in 32-bit accumulators and limits the result once, when converting back to 24 bits. That preserves the correct level when loud signals from different programs partially cancel each other out.
+The [mixer](src/mbox2usb/share.cpp#L124) adds all sources in 32-bit accumulators and limits the result once, when converting back to 24 bits. That preserves the correct level when loud signals from different programs partially cancel each other out.
 
 ### Handling different sample rates
 
@@ -154,9 +160,11 @@ The [connection manager](src/mbox2usb/auto.cpp) starts at sign-in, watches for U
 
 It also handles sleep, resume, unplugging and reconnecting.
 
-The installer additionally creates a boot-time repair task to handle cases where the underlying USB driver fails to start.
+Windows associates the USB driver with a particular socket. When the Mbox moves to another socket, the [connection manager](src/mbox2usb/auto.cpp#L234) asks a scheduled task to set up the driver there. A separate task handles repair at boot. The ordinary sign-in process can keep running without administrator privileges.
 
-The [MIDI recovery code](src/mbox2full/asio/engine.cpp#L452) handles input and output independently. It retries a failed endpoint with progressively longer waits, up to one second. That gives the connection a chance to recover during a long session, although individual notes can still be lost during a USB failure.
+I like the way the program handles an unplugged Mbox. Once the initial checks finish it normally waits for Windows device notifications. If notification registration fails it falls back to periodic checks.
+
+The [MIDI recovery code](src/mbox2full/asio/engine.cpp#L487) handles input and output independently. It retries a failed endpoint with progressively longer waits, up to one second. That gives the connection a chance to recover during a long session, although individual notes can still be lost during a USB failure.
 
 ## What I particularly like
 
@@ -204,124 +212,104 @@ I like that the tests ask what happens after a failure. For example, the [stalle
 
 The [regression suite](regress/README.md) also covers MIDI loopback, audio patterns, multiple ASIO clients, Windows playback and recording, and rate changes. The [stress test](regress/stress.py) combines Windows streaming and ASIO rate changes with deliberate application crashes while tracking memory, handles and threads.
 
-### What has been verified
+### What I verified and what the project measured
 
-My earlier Linux checks also confirmed that the portable USB/IP server could list the simulated device and shut down cleanly. My assessment of the Windows implementation is based on source review. I did not run the Windows drivers or test the physical hardware.
+In addition to the numerical tests above, I compiled the portable USB/IP server on Linux at `c20f2f8`, listed the simulated device and verified clean shutdown. For this update I reviewed the source, regression code and project records. The Windows and hardware measurements below come from the project's [test results](docs/mbox2-full/TESTED.md) and [engineering notes](docs/mbox2-full/HANDOFF.md#L234-L252). I did not repeat those experiments.
 
-- The [project test record](docs/mbox2-full/TESTED.md) reports a successful
-  regression run with MIDI at `4cc76fe` on Intel x64, Windows 11 Pro 24H2,
-  firmware 1.38, usbipd-win 5.3.0 and usbip-win2 0.9.8.1. Ableton Live 12
-  was tried on an earlier build.
-- The maintainer reports recovery after 155 deliberately induced MIDI
-  errors and successful recovery from a stalled virtual port. These results
-  were not independently reproduced here.
+## Stress testing and what it shows
 
----
+### Nine hours of mixed use
+
+The desktop ran playback, recording and MIDI for nine hours, with one minute of heavy load every 20 minutes. The [stress program](regress/stress.py) starts and stops ASIO clients at both rates, deliberately terminates some clients and switches S/PDIF recording on and off while Windows streams remain active.
+
+**All MIDI arrived, the bridge stayed up and its memory use showed no sustained growth.** Outside the heavy-load intervals the project still recorded roughly two short losses per hour, each lasting 1–2 ms. This is good evidence for long-running stability. A recording can still contain gaps even when the application stays healthy.
+
+The [engineering notes](docs/mbox2-full/HANDOFF.md#L251-L252) date this run **before** the new ASIO waiting logic. The loss rate on the current code over an equally long run remains an open question.
+
+### Why two milliseconds per transfer helped
+
+The project traced pauses of 5–15 ms in Windows USB processing. The traces implicated work in VBoxUSB and network activity on the same processor. Experiments suggested that only a few transfers reached the controller at a time. Grouping two milliseconds into each transfer lets the controller cover more time during a pause. Four-millisecond transfers also reduced USB loss, but delivered too many blocks at once for some small ASIO buffers.
+
+The [before-and-after measurements](docs/mbox2-full/HANDOFF.md#L234-L244) are particularly useful because they include the machine where losses persisted. The figures combine missing input packets and failed output transfers. Each pair shows **input + output**.
+
+| PC | Earlier 1 ms transfers | Revised 2 ms transfers |
+|---|---:|---:|
+| Core i7-5820K desktop | 147 + 159 | 0 + 0 |
+| ThinkPad X1 Carbon Gen 6 | 8 + 6 | 0 + 0 |
+| Yoga 9 15IMH5 | 40 + 17 | 5 + 1 |
+
+The [revised heavy-load test](docs/mbox2-full/TESTED.md#under-heavy-load) ran for 4½ minutes on each PC at 48 kHz with a 128-frame ASIO buffer, alongside Windows playback and recording. The safety margin also increased from 3 to 6 ms. The comparison supports the combined change. It cannot isolate the contribution of each setting, and an output failure now covers twice as much audio.
+
+### Giving ASIO time to catch up
+
+Even when the USB queue survives a pause, several blocks can arrive together. If the bridge immediately consumes all of them, a music program can miss its turn before Windows has scheduled it to run.
+
+The [engine estimates how much time remains](src/mbox2full/asio/engine.cpp#L375-L380) before the next output must be submitted. [Share::WaitForOutput](src/mbox2usb/share.cpp#L108) spends some of that time waiting for a previously responsive client. A host that misses a full block stops qualifying for the wait until it catches up. I like this compromise because it limits how much one stalled program can delay the others.
+
+The project tested this directly on the Mbox by introducing 5–6 ms pauses twice a second under heavy load. Three clients used 64, 128 and 256 frames together, with two minutes per condition.
+
+| Deliberate pauses | Late responses | Skipped buffers |
+|---|---:|---:|
+| Without waiting | 27 | 47 |
+| With deadline-based waiting | 0 | 0 |
+
+This is the most convincing test of the timing change. It reproduces a specific failure, changes one behaviour and checks the outcome. The [shared-memory test](src/mbox2usb/sharetest.cpp#L316) also lets developers exercise this case without the hardware.
+
+### Comparison with a Scarlett Solo
+
+The project ran the Mbox 2 alongside a Focusrite Scarlett Solo (4th Gen) using Focusrite’s own driver on the same PC at 48 kHz. In that [short side-by-side test](docs/mbox2-full/TESTED.md#next-to-a-focusrite-scarlett-solo) neither interface reported a loss during 45 seconds without added load at 128 frames. Under deliberately heavy load at the same buffer size, both experienced dropouts. Both completed the 90-second comparison at 256 frames without a reported loss. A separate Mbox run at 256 lost three packets.
+
+The two drivers counted different events and reported different round-trip latencies at 128 frames, 14.5 ms for the Scarlett and 20.4 ms for the Mbox. Those differences and the short runs limit how closely we can compare the drivers.
+
+What I find reassuring is that even the manufacturer-supported interface experienced dropouts under heavy load at a small buffer size. **I see no reason to postpone everyday use of the Mbox 2 on the strength of these results.** For either interface, I would choose a buffer size by trying a typical project on the PC where I plan to record. The [usage guide](docs/mbox2-full/USING.md) explains the available adjustments.
+
+## S/PDIF input with a real source
+
+On the ThinkPad, a Sony Blu-ray player supplied 44.1 kHz audio from two CDs over coaxial S/PDIF. At `cee4486`, Windows and ASIO captured **identical samples in all four simultaneous recordings**. Repeated takes of the same track also matched for 92 seconds on one disc and the overlapping 40 seconds on the other. See the [digital input results](docs/mbox2-full/TESTED.md#spdif-input).
+
+The repeated takes are especially valuable. Windows and ASIO share the same physical capture path, so both could reproduce the same upstream glitch. Comparing separate plays adds a check for intermittent loss before the paths split. A comparison with the original CD samples would additionally test absolute fidelity.
 
 ## Current concerns and further testing
 
-### Investigating the reported dropout
+### Recording continuity
 
-The cause of the dropout reported during stress testing remains open. These are the most useful distinctions to make before
-changing buffer sizes or thread priorities.
+The earlier reporting problems have been addressed. The [test runner](regress/run.py#L35) separates client lateness from device lateness and checks exit status. [Session startup](src/mbox2usb/share.cpp#L58) clears counters before clients can read them. The [ASIO test](src/asio/asiotest.cpp#L365) measures elapsed time before shutdown, and a [late first callback](src/mbox2full/asio/link.cpp#L278) establishes the start position.
 
-#### One ASIO underrun can appear as two troubles
+To measure how often brief losses occur with the latest timing improvements, I would repeat the overnight mixed workload and follow it with a steady recording of a known signal. The stress test exercises recovery well, but its silent playback cannot reveal every discontinuity. Compare recorded samples and correlate each gap with client, USB and timing events.
 
-[Link::stats](src/mbox2full/asio/link.cpp#L229) includes the client's
-`dry` delta in both `input_waits` and `late_periods`. The latter also
-includes device lateness. [asio_ok](regress/run.py#L35) adds both fields.
-One dry transition with no other errors therefore prints **2 troubles**.
-This inflates the total but cannot turn a clean run into a failure.
-Several clients can also report the same physical event.
+Two details matter when interpreting the counters.
 
-Preserve the raw driver line per failure, with time, process ID, rate and
-buffer size. Report client starvation as `input_waits` and device lateness
-as `late_periods - input_waits` within a valid session. Keep skipped
-buffers and capture gaps separate. They can describe the same incident.
+- [Output completion failures](src/mbox2full/asio/engine.cpp#L232-L241) and [long intervals between output attempts](src/mbox2full/asio/engine.cpp#L411-L415) both increment `late_`. A single stall can produce both. Separate these measurements before converting event counts to milliseconds of lost sound.
+- The [ASIO wait](src/mbox2usb/share.cpp#L115-L121) checks its deadline before sleeping. Windows may wake the thread after that deadline. Measure the remaining time at actual submission on machines that still lose packets, especially the Yoga, before increasing latency further.
 
-#### A new session can inherit old counter values briefly
+### Clock changes and the start of a recording
 
-[Engine::Stream](src/mbox2full/asio/engine.cpp#L130) resets the engine
-counters on restart. [Share::Start](src/mbox2usb/share.cpp#L33) publishes
-the new session as alive while the shared device counters still hold their
-previous values. [Share::Turn](src/mbox2usb/share.cpp#L124) refreshes them
-on the first audio block. A client starting in between can
-[save an old baseline](src/mbox2full/asio/link.cpp#L160) and later subtract
-it from a smaller unsigned value.
+In a [Windows-only trial](docs/mbox2-full/HANDOFF.md#L37-L41), switching from 48 kHz to the incoming 44.1 kHz clock took about 2.9 seconds. The initial audio was unusable. Allow time for the clock to settle before starting a take. Test a 48 kHz source and loss and restoration of the external signal next.
 
-Look for very large counts near 2⁶⁴ immediately after a switch following a
-session with errors. Ordinary small counts make this explanation unlikely.
-Publish the new device counters before setting `alive`. A regression can
-seed nonzero counters, restart and sample the baseline before the first turn.
+For internal clock changes, [SetRate](src/mbox2probe/startup.h#L25) still logs a refused request and continues. Compare the measured rate with the requested rate after settling so an unsuccessful change can be reported clearly.
 
-#### A failed timing check needs its own explanation
+### Installation and wider release
 
-[asiotest](src/asio/asiotest.cpp#L365) measures elapsed time after
-[Driver::stop](src/mbox2full/asio/driver.cpp#L142), which includes logging.
-Slow shutdown can increase expected callbacks after callbacks have stopped.
-If a failure reports **0 troubles**, compare actual and expected callback
-counts and measure elapsed time immediately before stopping. Also check the
-process exit code, which `asio_ok` currently discards.
+- **USB ownership.** [Setup](src/mbox2usb/setup.iss#L171) can change the driver binding before installation finishes. [Uninstall](src/mbox2usb/setup.iss#L292) unbinds by hardware ID even if the user had configured usbipd previously. Track prior ownership and test interrupted setup, moving between sockets, rollback and multiple signed-in users.
+- **Virtual USB identity.** [The virtual device](src/mbox2usb/device.h#L11) still uses the private testing ID `1209:0003`. Before a general release, verify the project's assigned ID and test how Windows handles existing audio settings when the identity changes.
+- **Coverage.** The three recorded configurations use Intel PCs and Mbox firmware 1.38. Windows on ARM, other USB controllers and simultaneous sessions in multiple real music applications would add the most useful independent evidence. The [testing page](docs/mbox2-full/TESTED.md#tell-us-about-yours) explains how to contribute results.
 
-The [Windows playback check](src/mbox2usb/winplay.cpp#L135) measures long
-wake intervals. The [stress workload](regress/stress.py) plays silence and
-deliberately changes clocks. Neither callback timing nor silence can establish
-sample continuity. Use a known signal and physical loopback in a separate
-run to verify audible loss. Separate steady streaming from rate changes.
+## Summary and recommendation
 
-#### Where to look for real missed deadlines
+**Yes, I would recommend this driver to someone who already owns a full-size Mbox 2 and wants to use it on Windows 11.** If mine were sitting unused because its original drivers were obsolete, I would install this one.
 
-- **Client only.** [Link::Turn](src/mbox2full/asio/link.cpp#L269) skips
-  buffers when too far behind. Compare client dry transitions, skipped
-  buffers and callback duration by buffer size. A delayed wake can occur
-  even when the host callback itself is fast.
-- **Several clients together.** The engine increments the same lateness
-  counter for [failed output completions](src/mbox2full/asio/engine.cpp#L225)
-  and [long intervals between submissions](src/mbox2full/asio/engine.cpp#L378).
-  Track these separately. With default settings the interval threshold is
-  4 ms at either rate. Crossing it flags a possible underrun. Confirming a break
-  in the waveform requires an audio measurement.
-- **Around MIDI errors.** Endpoint abort, clear and error logging still run
-  on the physical engine thread. Measure their duration if failures coincide
-  with retries. The writer thread removes socket waits, but the audio path
-  still shares the server mutex and allocates some reply buffers.
+| Intended use | My recommendation |
+|---|---|
+| Everyday Windows audio and listening to music | Yes |
+| MIDI keyboards and synthesisers | Yes |
+| Home recording and music production in a DAW | Yes |
+| Recording through S/PDIF | Yes at 44.1 kHz once the clock settles. I would test a 48 kHz source first. |
+| Professional recording sessions | Test the full session setup on that PC beforehand. |
+| Irreplaceable live recordings | Use an independent backup recorder. |
+| Live performance where an interruption would be unacceptable | Rehearse under show conditions and have a tested fallback, as I would with any interface. |
 
-For diagnosis, collect timestamps and counters in a bounded memory buffer
-and write them out later. Logging every block to disk could disturb the
-timing being measured.
+What gives me confidence is how the project tested its design. The developers reproduced timing failures, measured the effect of their changes and published the results even where losses persisted. The nine-hour run gives me confidence in the bridge's stability, and the matching digital recordings are strong evidence for capture quality at 44.1 kHz.
 
-### Other priorities
+The main reason I still describe the driver as experimental is the limited range of systems tested. The published results cover three Intel PCs, and the bridge depends on two third-party USB drivers. Independent reports from a wider range of PCs would help establish how well these results carry over to other setups.
 
-1. **Check internal rate changes.** [SetRate](src/mbox2probe/startup.h#L25)
-   logs refusals and continues. Compare the requested rate with the engine's
-   measured rate once it settles. Handle external clock loss separately.
-2. **Preserve existing installations.** [Setup](src/mbox2usb/setup.iss)
-   can change the USB binding before installation completes. Uninstall
-   unbinds even if the user already had a binding. Record which changes
-   setup made and test rollback, upgrades and multiple signed-in users.
-3. **Expand compatibility evidence.** Retain the signed helper drivers and
-   record working combinations in the [tested versions table](docs/mbox2-full/TESTED.md).
-   Prioritise another PC, a real S/PDIF source including signal loss,
-   Windows on ARM, and simultaneous real music applications.
-
-### Suggested tests before a wider release
-
-I would use these as starting points for repeatability testing. The four-hour stress run was still in progress at the time of this review.
-
-| Test | Suggested duration or repetitions |
-|---|---:|
-| Continuous duplex recording and playback | 24–48 hours |
-| Repeated 44.1/48 kHz switching | 1,000 changes |
-| Physical unplug and reconnect | 100 cycles |
-| Sleep and resume | 50 cycles |
-| Hibernate and resume | 20 cycles |
-| MIDI input and output under audio load | 8 hours |
-| Two real DAWs simultaneously | Several hours |
-| ASIO application crash and restart | 100 cycles |
-| Installation, upgrade and removal | Several clean Windows installations |
-| S/PDIF signal loss and restoration | Repeated cycles |
-| CPU and disk load during recording | Several hours |
-
-I would monitor memory usage, handle count, queue depth, worst-case callback duration, dropped samples and MIDI errors throughout these tests.
-
-I would also test different USB controllers, hubs, laptops on battery power, and machines with different processor architectures.
+For music production, I would start with a **256-frame ASIO buffer** and try a typical project on the intended PC. If monitoring feels delayed, I would lower the buffer and repeat the test. Before an important session, I would record a rehearsal and listen back for gaps.
