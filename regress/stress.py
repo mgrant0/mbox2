@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Hours of use, to find what grows or fails only after a long time. Not part of run.py.
 
-usage: python regress/stress.py HOURS [--midi NAME]     Ctrl+C ends it early, with a result
+usage: python regress/stress.py HOURS [--midi NAME] [--loop-cable]     Ctrl+C ends it early, with a result
 Needs what run.py needs. Windows plays (silence) and records all the time, while ASIO programs come and go at both rates, one of them
-sometimes crashing, and S/PDIF is switched on and off; with --midi (see run.py) notes go both ways. The installed program's memory, handles and
+sometimes crashing, and S/PDIF is switched on and off; with --midi (see run.py) notes go both ways. With
+--loop-cable (see run.py) one of the ASIO programs plays a quiet tone and checks that it comes back without a skip. The installed program's memory, handles and
 threads are written to build-full/stress-DATE.csv twice a minute. It fails if they keep growing, if sound or notes get lost, or if the Mbox 2
 disconnects. The PC must not go to sleep; other heavy work on it can cause dropouts of its own."""
-import ctypes as C, datetime, os, random, statistics, subprocess, sys, threading, time
+import array, cmath, ctypes as C, datetime, os, random, statistics, subprocess, sys, tempfile, threading, time, wave
 from ctypes import wintypes as W
 from run import BUILD, ROOT, X86, asio, asio_ok, connected, exe, finish, last, play, play_ok, py, record, record_ok
 
@@ -38,7 +39,17 @@ def windows(kind):  # in pieces of ten minutes, so there is news of the sound no
         while p.poll() is None and not done.wait(1): pass
         if done.is_set(): p.kill(); p.communicate(); return
         note(kind, *(play_ok if kind == 'Windows plays' else record_ok)(finish(p)))
-def programs():
+def tone_ok(path, rate):  # 300 Hz: three whole waves in every 10 ms. A skip turns the phase, silence lowers the level
+    with wave.open(path) as w: x = array.array('h', w.readframes(w.getnframes()))[::w.getnchannels()]
+    n = rate // 100; turn = [cmath.exp(-6j * cmath.pi * i / n) * 2 / n for i in range(n)]
+    v = [sum(map(lambda a, b: a * b, x[i:i + n], turn)) for i in range(rate // 2, len(x) - n - rate // 10, n)]  # not the start and the end
+    if len(v) < 50: return False, 'too short a recording'
+    level = statistics.median(map(abs, v)); usual = v[len(v) // 2]
+    if level < 30: return False, f'the tone is too quiet or missing ({level:.0f} of 32768)'
+    bad = [i for i in range(len(v)) if abs(abs(v[i]) / level - 1) > .04]; turned = [i for i in range(1, len(v)) if abs(cmath.phase(v[i] / (v[i - 1] or 1))) > .1]
+    places = sorted(set(bad + turned)); skips = sum(1 for a, b in zip([-9] + places, places) if b - a > 2)
+    return not skips, f'{skips} skips, the first after {.5 + places[0] / 100:.2f} s' if skips else f'{len(v) / 100:.1f} s whole'
+def programs(tone):
     rng = random.Random(1); wide = [BUILD] + [X86] * os.path.exists(exe('asiotest', X86))
     while not done.is_set():
         what = rng.random(); rate = rng.choice((44100, 48000))
@@ -46,7 +57,14 @@ def programs():
         elif what < .2: p = asio(30, rate, 128); done.wait(3); p.kill(); p.communicate(); note('an ASIO program crashes', True)
         else:
             ps = [asio(rng.choice((2, 5, 15)), rate, rng.choice((64, 128, 256, 1024)), rng.choice(wide)) for _ in range(rng.choice((1, 1, 2, 3)))]
+            path = os.path.join(tempfile.gettempdir(), 'mbox2stress.wav')
+            if tone: q = asio(rng.choice((5, 15, 60)), rate, rng.choice((64, 128, 256, 1024)), rng.choice(wide), '--signal', 'tone', '--freq', 300, '--level', -30, '--record', path)
             for p in ps: note('ASIO programs', *asio_ok(finish(p)))
+            if tone:
+                ok, text = asio_ok(finish(q)); note('ASIO programs', ok, text)
+                try: whole, heard = tone_ok(path, rate); os.remove(path)
+                except (OSError, wave.Error) as e: whole, heard = False, str(e)
+                note('the tone comes back', whole, f"{heard}; the driver's own count: {text}")
         done.wait(rng.choice((0, .5, 3)))
 def notes(a, b):
     while not done.is_set():
@@ -57,7 +75,7 @@ def main():
     if not connected(): sys.exit("The Mbox 2 isn't connected, or the program isn't installed or running.")
     k.SetThreadExecutionState(0x80000001)  # stay awake
     path = os.path.join(ROOT, 'build-full', f'stress-{datetime.datetime.now():%Y%m%d-%H%M}.csv'); log = os.path.join(os.environ['LOCALAPPDATA'], 'Mbox2Usb', 'driver.log'); seen = os.path.getsize(log)
-    threads = [threading.Thread(target=windows, args=(x,)) for x in ('Windows plays', 'Windows records')] + [threading.Thread(target=programs)]
+    threads = [threading.Thread(target=windows, args=(x,)) for x in ('Windows plays', 'Windows records')] + [threading.Thread(target=programs, args=('--loop-cable' in sys.argv,))]
     if name: threads += [threading.Thread(target=notes, args=x) for x in (('Mbox 2', name), (name, 'Mbox 2'))]
     for t in threads: t.start()
     rows = []; began = time.time(); pid = measure()[0]; print(f'until {datetime.datetime.now() + datetime.timedelta(hours=hours):%H:%M}, details in {path}', flush=True)
