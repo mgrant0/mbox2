@@ -15,7 +15,7 @@ namespace {
 constexpr int kFrames = mbox2::asio::kMinFrames;  // per turn; the computer's transfers are the real buffer
 constexpr DWORD kRateLook = 250;
 constexpr ULONGLONG kRateBack = 2000;  // ms; music programs often close the driver just to open it again
-constexpr int kOtherRateLooks = 8;     // before following a 44.1 or 48 kHz device on S/PDIF to its rate
+constexpr int kWrongRateLooks = 8;     // before reporting it
 constexpr size_t kRoom = 96;  // MIDI bytes waiting (about 30 ms at MIDI's speed) before the computer has to wait
 static_assert(kFrameBytes == mbox2::asio::kFrameBytes);
 static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio::kSharedFrameBytes);
@@ -116,7 +116,7 @@ void Bridge::CheckRate() {
   const int hz = mbox2::asio::ModeRate(mode_), measured = engine_.stats().measured_rate;
   if (mbox2::asio::ModeSpdif(mode_) || !measured || std::abs(measured - hz) < hz / 100) {
     wrong_rate_ = 0;
-  } else if (++wrong_rate_ == kOtherRateLooks) {
+  } else if (++wrong_rate_ == kWrongRateLooks) {
     mbox2::asio::Log("WARNING: the Mbox 2 runs at %d Hz instead of %d Hz. Unplug it and plug it in again.", measured, hz);
   }
 }
@@ -124,15 +124,9 @@ void Bridge::CheckRate() {
 // S/PDIF on. The device connected there sets the rate; Windows' audio is only converted if we know about it.
 int Bridge::RecordMode() {
   using namespace mbox2::asio;
-  if (!ModeSpdif(mode_)) {
-    other_rate_ = 0;
-    return SharedMode(ModeRate(mode_), true);
-  }
-  const int hz = ModeRate(mode_), other = hz == kRate ? kOtherRate : kRate;
-  other_rate_ = std::abs(engine_.stats().measured_rate - other) < other / 100 ? other_rate_ + 1 : 0;
-  if (other_rate_ < kOtherRateLooks) return mode_;
-  other_rate_ = 0;
-  return SharedMode(other, true);
+  if (!ModeSpdif(mode_)) return SharedMode(spdif_rate_ ? spdif_rate_ : ModeRate(mode_), true);
+  if (const int settled = engine_.stats().settled_rate) spdif_rate_ = settled;
+  return spdif_rate_ ? SharedMode(spdif_rate_, true) : mode_;
 }
 
 void Bridge::ChangeMode(int mode) {

@@ -113,7 +113,11 @@ void Share::WaitForOutput(int64_t end, int64_t deadline) {
     }
     return false;
   };
-  while (missing() && QpcNanoseconds() < deadline) {
+  for (int64_t now; missing() && (now = QpcNanoseconds()) < deadline;) {
+    if (deadline - now < 800'000) {  // sleeping now would often end after the deadline
+      SwitchToThread();
+      continue;
+    }
     LARGE_INTEGER due;
     due.QuadPart = -1000;  // 0.1 ms; Windows makes it up to 0.5
     if (timer_ && SetWaitableTimerEx(timer_, &due, 0, nullptr, nullptr, nullptr, 0)) WaitForSingleObject(timer_, 2);

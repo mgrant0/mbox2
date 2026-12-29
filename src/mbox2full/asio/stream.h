@@ -48,6 +48,7 @@ struct StreamStats {
   uint64_t latency_changes = 0;  // -
   double max_process_us = 0;
   int measured_rate = 0;  // Hz, over the last second; 0 before that
+  int settled_rate = 0;   // 44100 or 48000 once it has run at that for 0.4 s, else 0
   int input_safety = 0;  // output safety margin, frames
   int input_age_frames = 0;
   int output_queue_frames = 0;

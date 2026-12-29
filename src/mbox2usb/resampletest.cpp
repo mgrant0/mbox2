@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "../mbox2full/asio/settled.h"
 #include "resample.h"
 
 namespace {
@@ -59,10 +60,33 @@ bool Case(int from, int to, double hz, double folded, double lowest_error, bool 
   std::printf("%s  %d -> %d, %5.0f Hz: level %8.3f dB, everything else %6.1f dB\n", ok ? "ok  " : "FAIL", from, to, hz, level, worst_rest);
   return ok;
 }
+
+// settled.h: packets at `before` Hz, then at `after`. Tells the new rate after `most` ms at the latest, and never the wrong one.
+bool Settles(const char* name, double before, double after, int expected, int most) {
+  mbox2::asio::SettledRate rate;
+  double due = 0;
+  int64_t sent = 0;
+  int took = -1;
+  bool wrong = false;
+  for (int ms = 0; ms < 6050; ++ms) {
+    due += (ms < 3050 ? before : after) / 1000;
+    const int frames = static_cast<int>(static_cast<int64_t>(due) - sent);
+    sent += frames;
+    rate.Add(frames);
+    if (ms < 3050) continue;
+    if (took < 0 && rate.hz() == expected) took = ms - 3050;
+    if (ms >= 3050 + most && rate.hz() != expected) wrong = true;
+  }
+  const bool ok = !wrong && took >= 0 && took <= most;
+  std::printf("%s  %s: after %d ms\n", ok ? "ok  " : "FAIL", name, took);
+  return ok;
+}
 }  // namespace
 
 int main() {
   bool ok = true;
+  ok &= Settles("S/PDIF from 48 to 44.1 kHz", 48000, 44100, 44100, 500) & Settles("from 44.1 to 48 kHz", 44100, 48000, 48000, 500);
+  ok &= Settles("a clock 0.1% off", 48000, 44144, 44100, 500) & Settles("neither rate", 48000, 46000, 0, 200);
   for (const double hz : {100.0, 997.0, 10000.0, 19900.0}) ok &= Case(48000, 44100, hz, hz, -98, true) & Case(44100, 48000, hz, hz, -98, true);
   ok &= Case(48000, 44100, 23990, 44100 - 23990, -90, false);  // above 44.1 kHz's range: must be gone, not folded back
   return ok ? 0 : 1;

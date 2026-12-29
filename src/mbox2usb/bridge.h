@@ -53,7 +53,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   // the computer's.
   int mode_ = mbox2::asio::kRate;
   int wrong_rate_ = 0;  // looks in a row at which the Mbox 2 ran at another rate than it was told, on its own clock
-  int other_rate_ = 0;  // looks in a row at which the device on S/PDIF ran at the other rate
+  int spdif_rate_ = 0;  // what the S/PDIF input last ran at, to start with that next time; 0: not known
   int windows_rate_ = mbox2::asio::kRate;  // what the computer's streams want, or the last one did
   Converter to_windows_[Server::kInputCount], from_windows_;  // for streams at another rate than the Mbox 2
   std::vector<uint8_t> converted_;

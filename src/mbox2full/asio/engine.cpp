@@ -140,7 +140,8 @@ bool Engine::Stream(Clock clock, std::string* error) {
   quit_ = lost_ = streaming_ = false;
   running_ = false;
   position_ = 0;
-  frames_this_second_ = measured_ = 0;
+  frames_this_second_ = measured_ = settled_rate_ = 0;
+  settled_ = {};
   packets_ = callbacks_ = dropped_ = added_ = gaps_ = late_ = failed_ = 0;
   max_process_us_ = 0;
   ResetEvent(ready_);
@@ -196,6 +197,7 @@ Engine::Stats Engine::stats() const {
   s.late_periods = std::max(late_.load(), failed_.load());  // one stall shows up in both
   s.max_process_us = max_process_us_;
   s.measured_rate = measured_;
+  s.settled_rate = settled_rate_;
   s.input_safety = queue_ms_ * hz_ / 1000 - frames_;
   s.input_age_frames = frames_;
   s.output_queue_frames = queue_ms_ * hz_ / 1000;
@@ -393,6 +395,8 @@ bool Engine::OnInput(probe::IsoTransfer* transfer) {
       frames[i] = nominal_;
     }
     frames_this_second_ += frames[i];
+    settled_.Add(frames[i]);
+    settled_rate_ = settled_.hz();
     if (count % 1000 == 0) {
       measured_ = frames_this_second_;
       frames_this_second_ = 0;

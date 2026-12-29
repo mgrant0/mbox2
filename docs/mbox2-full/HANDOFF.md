@@ -38,6 +38,8 @@
     lost packets. Two takes of a track are bit-identical for 92 s, with the other CD for the 40 s they share (the player had started one
     of them 53 s later in the track). ASIO and Windows bit-identical in all four takes. Windows alone: it went from 48000 to 44100 by itself
     2.9 s after the input came on; until then the recording is unusable. Untested: a source at 48 kHz, losing the signal and getting it back.
+    Since 2026-12-29 it follows after about 0.5 s (`SettledRate`: four windows of 0.1 s that agree) and the next recording starts with the rate
+    the last one had. Tried only with simulated packets so far (`resampletest`), not with a source.
 - 44.1 kHz works on this unit (2026-12-23, `mbox2probe both --in 4 --alts 43 --start-rate 44100 --rates 03:44100,85:44100`, own clock):
   44.098 frames/ms in, feedback 44.097, no errors, noise as at 48 kHz; asking at startup or after selecting both do it, and it goes back
   to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). In the driver since 2026-12-23:
@@ -144,11 +146,16 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     and goes on, for as long as it takes; before, MIDI ended after 20 errors. Checked with a build that broke it twice a second.
   - ASIO programs and Windows are summed first and limited once; a driver that can't get the lock while connecting is refused; the
     order of keep_midi_ and quit_; WSACleanup. `sharetest` checks the first two.
-  - Known, not done: less allocating on the audio thread; several Windows users at once; an installer that takes back its files and tasks
-    if it fails halfway.
+  - Known, not done: less allocating on the audio thread; several Windows users at once.
   - Since 2026-12-29: `Bridge::CheckRate` logs a WARNING if the measured rate stays more than 1% off the one asked for (own clock only). The
     installer binds the Mbox 2 last, not first, so an aborted install leaves it as it was, and `SharedBefore` (HKLM SOFTWARE\Mbox2Usb: 0, 1 or
-    2 = forced) makes uninstalling give back an earlier usbipd binding. That last part is untried with a real earlier binding.
+    2 = forced) makes uninstalling give back an earlier usbipd binding. An update that is cancelled or fails puts the ASIO drivers of the
+    version before back and starts its program again (`DeinitializeSetup`). Uninstalling renames an ASIO driver that a music program still has
+    loaded: under its own name its deletion waited for a restart, and until then Setup refused to install again. All tried on the owner's PC,
+    with the driver loaded in another program: an update stopped by a locked file, uninstalling, sharing it plainly, installing, uninstalling
+    (shared plainly again), installing.
+  - `Share::WaitForOutput` slept past its deadline: 0.3 ms usually, 0.55 once in 100, 1.1 at worst on an idle PC, with 1 ms kept for that.
+    Since 2026-12-29 it doesn't sleep in the last 0.8 ms: 0.00, 0.04 to 0.10 and 0.64 (`sharetest deadline`).
 - 44.1 kHz for Windows' streams, 2026-12-23: each format has both rates, set per endpoint (class request SET_CUR). `Bridge::WindowsRate`
   picks the Mbox 2's: it changes only if no open stream wants the rate it has, and playback counts more than recording. Streams at the
   other rate go through a `Converter`. The last rate is kept (HKCU WindowsRate) for the next start. A change takes about 0.1 s; playback

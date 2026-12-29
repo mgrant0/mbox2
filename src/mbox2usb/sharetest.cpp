@@ -1,9 +1,10 @@
-// Checks the way between the ASIO driver and the program without a Mbox 2: sharetest [FRAMES HOST_MS TIMES | pauses 0 | pauses 1]
+// Checks the way between the ASIO driver and the program without a Mbox 2: sharetest [FRAMES HOST_MS TIMES | pauses 0 | pauses 1 | together | deadline]
 // A clock stands in for the Mbox 2 and counts in the input. The "host" sends its input back, so every output sample must be the
 // input from exactly buffer + ahead frames before. Then with a slow host, a stalled one, Windows' audio mixed in, and a lost Mbox 2.
 // Then several programs at once, and what happens when they want different things. The real program can keep running.
 #include <windows.h>
 #include <timeapi.h>
+#include <avrt.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -302,6 +303,43 @@ bool Agree() {
   program.join();
   return all;
 }
+
+// How long after its deadline a turn ends that waited in vain for a program: every bit of that brings the Mbox 2 closer to running dry.
+bool Deadline(int times) {
+  mbox2usb::Share share;
+  if (!share.Start(128, 353, 48000)) return false;
+  const HANDLE memory = OpenFileMappingW(FILE_MAP_WRITE | FILE_MAP_READ, FALSE, kSharedMemory);
+  auto* shared = memory ? static_cast<Shared*>(MapViewOfFile(memory, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Shared))) : nullptr;
+  if (!shared) return false;
+  LARGE_INTEGER f, t;
+  QueryPerformanceFrequency(&f);
+  const auto now = [&] { QueryPerformanceCounter(&t); return static_cast<int64_t>(static_cast<double>(t.QuadPart) * 1e9 / static_cast<double>(f.QuadPart)); };
+  DWORD index = 0;
+  const HANDLE pro = AvSetMmThreadCharacteristicsW(L"Pro Audio", &index);  // as the engine's thread
+  uint8_t input[kTurnBytes] = {}, output[kTurnBytes] = {};
+  std::vector<int64_t> late;
+  SharedClient& client = shared->clients[0];
+  for (int i = 0; i < times; ++i) {
+    client.out_begin = shared->position.load();
+    client.out_end = shared->position + kSharedBlock;  // in time once, so the next turn waits for it
+    client.running = 1;
+    share.Turn(input, nullptr, output, 0, 0, 48000);
+    const int64_t deadline = now() + 2'000'000 + i % 10 * 50'000;
+    share.Turn(input, nullptr, output, 0, 0, 48000, deadline);
+    late.push_back(now() - deadline);
+    Sleep(1);
+  }
+  client.running = 0;
+  if (pro) AvRevertMmThreadCharacteristics(pro);
+  UnmapViewOfFile(shared);
+  CloseHandle(memory);
+  std::sort(late.begin(), late.end());
+  const double worst = static_cast<double>(late.back()) / 1e6;
+  const bool ok = late.front() >= 0 && late[late.size() * 99 / 100] < 500'000;  // engine.cpp leaves 1 ms for this
+  printf("%s  waiting in vain ends %.2f ms after the deadline, 1 in 100 %.2f, at worst %.2f\n", ok ? "ok  " : "FAIL", static_cast<double>(late[late.size() / 2]) / 1e6,
+         static_cast<double>(late[late.size() * 99 / 100]) / 1e6, worst);
+  return ok;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -309,6 +347,7 @@ int main(int argc, char** argv) {
   timeBeginPeriod(1);
   SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
   bool ok = true;
+  if (argc == 2 && !strcmp(argv[1], "deadline")) return Deadline(3000) ? 0 : 1;
   if (argc == 2) {  // `together`: only the programs together
     ok = Fresh() && Loud() && Together();
     return Agree() && ok ? 0 : 1;
@@ -332,6 +371,7 @@ int main(int argc, char** argv) {
   ok &= Case("buffer 64, host stalls 200 ms", 64, 0, true, 0, true);
   for (const int frames : {64, 128, 256}) ok &= Case(("buffer " + std::to_string(frames) + ", pauses of 6 ms").c_str(), frames, frames / 48.0 * .3, false, 0, false, 6);
   for (const int frames : {64, 256}) ok &= Case(("buffer " + std::to_string(frames) + ", late start").c_str(), frames, 0, false, 0, false, 0, true, frames / 16);
+  ok &= Deadline(1000);
   ok &= Fresh();
   ok &= Loud();
   ok &= Together();

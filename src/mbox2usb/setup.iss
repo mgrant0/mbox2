@@ -49,7 +49,6 @@ UsedUserAreasWarning=no
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
 
 [InstallDelete]
-Type: files; Name: "{app}\*.old"
 Type: files; Name: "{app}\uninstall.ps1"
 
 [Registry]
@@ -81,6 +80,8 @@ const
 
 var
   NoMbox: Boolean;  { installing without it }
+  Updating, Stopped, Installed: Boolean;  { there was a version before; its program was stopped; the files are in place }
+  OldDlls: String;  { the end of the names the last version's drivers have meanwhile }
 
 function Usbipd: String;
 begin
@@ -196,7 +197,7 @@ var
 begin
   if RegValueExists(HKLM, SettingsKey, SharedBefore) then exit;
   Before := 0;
-  if not FileExists(ExpandConstant('{app}\mbox2usbw.exe')) and Output(Usbipd, 'list', Text) then begin
+  if not Updating and Output(Usbipd, 'list', Text) then begin
     Lines := StringSplit(Text, [#10], stExcludeEmpty);
     for I := 0 to GetArrayLength(Lines) - 1 do
       if Pos('0dba:3000', Lines[I]) > 0 then begin
@@ -214,6 +215,7 @@ var
   Kinds: TArrayOfString;
   I: Integer;
 begin
+  Updating := FileExists(ExpandConstant('{app}\mbox2usbw.exe'));
   WizardForm.PreparingLabel.Caption := 'Setting up the helper programs and the USB driver...';
   WizardForm.PreparingLabel.Visible := True;
   WizardForm.Refresh;
@@ -225,10 +227,11 @@ begin
     Result := 'The Mbox 2 program that is running now did not stop. Restart Windows and run this again.';
     exit;
   end;
+  Stopped := True;
   Result := LookForMbox(Exe);
   if Result <> '' then exit;
-  RememberSharing;
   Old := GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
+  OldDlls := Old;
   Kinds := ['', '_x86', '_x64', '_arm64'];
   for I := 0 to GetArrayLength(Kinds) - 1 do begin
     Dll := ExpandConstant('{app}\mbox2fullasio') + Kinds[I];
@@ -264,6 +267,9 @@ var
   Exe, Problem: String;
 begin
   if CurStep <> ssPostInstall then exit;
+  Installed := True;
+  DelTree(ExpandConstant('{app}\*.old'), False, True, False);  { not earlier: DeinitializeSetup may need them }
+  RememberSharing;
   Exe := ExpandConstant('{app}\mbox2usbw.exe');
   WizardForm.StatusLabel.Caption := 'Connecting the Mbox 2...';
   Problem := '';
@@ -297,6 +303,25 @@ begin
   if Problem <> '' then SuppressibleMsgBox('The files are installed, but the Mbox 2 doesn''t work yet.'#13#10#13#10 + Problem, mbError, MB_OK, IDOK);
 end;
 
+{ Cancelled or failed: an update leaves the version before it working. }
+procedure DeinitializeSetup;
+var
+  Dll: String;
+  Kinds: TArrayOfString;
+  I: Integer;
+begin
+  if Installed or not Updating or not Stopped then exit;
+  Kinds := ['', '_x86', '_x64', '_arm64'];
+  for I := 0 to GetArrayLength(Kinds) - 1 do begin
+    Dll := ExpandConstant('{app}\mbox2fullasio') + Kinds[I];
+    if (OldDlls <> '') and FileExists(Dll + OldDlls) then begin
+      DeleteFile(Dll + '.dll');  { may be the new one }
+      RenameFile(Dll + OldDlls, Dll + '.dll');
+    end;
+  end;
+  Schtasks('/Run /TN "' + TaskName + '"');
+end;
+
 { Asks only about a helper that this installed. The answer to doubt is that it is in use. }
 procedure OfferToRemove(const Id, Name, FileName: String; InUse: Boolean);
 var
@@ -311,6 +336,22 @@ begin
     Exec(ExpandConstant('{cmd}'), '/c winget uninstall --exact --id ' + Id, '', SW_SHOW, ewWaitUntilTerminated, Code);
 end;
 
+{ A music program may still have the driver loaded. Under its own name it could only go at the next restart, and until then
+  Setup would refuse to install this again. }
+procedure MoveLoadedDriversAway;
+var
+  Dll, Old: String;
+  Kinds: TArrayOfString;
+  I: Integer;
+begin
+  Kinds := ['', '_x86', '_x64', '_arm64'];
+  for I := 0 to GetArrayLength(Kinds) - 1 do begin
+    Dll := ExpandConstant('{app}\mbox2fullasio') + Kinds[I];
+    Old := Dll + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
+    if FileExists(Dll + '.dll') and not DeleteFile(Dll + '.dll') and RenameFile(Dll + '.dll', Old) then RestartReplace(Old, '');
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Text, Params: String;
@@ -323,8 +364,9 @@ begin
     Schtasks('/Delete /F /TN "' + TaskName + '"');
     Schtasks('/Delete /F /TN "' + RepairName + '"');
     Schtasks('/Delete /F /TN "' + SocketName + '"');
-    { Nothing to give back if it was never plugged in. Naming the hardware covers every socket it was used in. }
-    if FileExists(Usbipd) and Output(Usbipd, 'state', Text) and (Pos('VID_0DBA', Uppercase(Text)) > 0) then begin
+    MoveLoadedDriversAway;
+    { Nothing to give back if it was never plugged in here. Naming the hardware covers every socket it was used in. }
+    if FileExists(Usbipd) and Output(Usbipd, 'state', Text) and (Pos('VID_0DBA&PID_3000', Uppercase(Text)) > 0) then begin
       if Run(Usbipd, 'unbind --hardware-id 0dba:3000') <> 0 then
         SuppressibleMsgBox('The Mbox 2 was not given back to its normal driver. With it plugged in, run this as administrator:'#13#10#13#10'usbipd unbind --hardware-id 0dba:3000', mbError, MB_OK, IDOK)
       else if RegQueryDWordValue(HKLM, SettingsKey, SharedBefore, Before) and (Before > 0) then begin

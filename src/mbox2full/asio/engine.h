@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "asio/midi_side.h"
+#include "asio/settled.h"
 #include "asio/stream.h"
 #include "mbox2probe/midi.h"
 #include "mbox2probe/usb.h"
@@ -143,6 +144,8 @@ class Engine {
   int64_t last_submit_ns_ = 0;  // 0 until the first output packet after priming
 
   int frames_this_second_ = 0;  // engine thread
+  SettledRate settled_;         // engine thread
+  std::atomic<int> settled_rate_{0};
   std::atomic<int> measured_{0};
   std::atomic<uint64_t> packets_{0}, callbacks_{0}, dropped_{0}, added_{0}, gaps_{0}, late_{0}, failed_{0};
   std::atomic<double> max_process_us_{0};
