@@ -74,9 +74,13 @@ const
   TaskName = 'Mbox 2 Open Driver';
   RepairName = 'Mbox 2 Open Driver startup';
   SocketName = 'Mbox 2 Open Driver socket';  { auto.cpp starts it by this name }
-  SettingsKey = 'SOFTWARE\Mbox2Usb';  { which helper programs were installed here }
+  SettingsKey = 'SOFTWARE\Mbox2Usb';  { which helper programs were installed here, and SharedBefore }
   UsbipdId = 'dorssel.usbipd-win';
   UsbipId = 'vadimgrn.usbip-win2';
+  SharedBefore = 'SharedBefore';  { how usbipd shared the Mbox 2 before the first installation: 0 not, 1 yes, 2 forced }
+
+var
+  NoMbox: Boolean;  { installing without it }
 
 function Usbipd: String;
 begin
@@ -153,30 +157,54 @@ begin
     Result := 'usbip-win2 ' + Trim(Text) + ' is installed; it can crash Windows. Uninstall it in Windows'' settings, restart, then run this again.';
 end;
 
-function TakeOverMbox(const Exe: String): String;
+{ Only looks: the driver is set up at the end, or whenever the Mbox 2 is plugged in. }
+function LookForMbox(const Exe: String): String;
 var
-  I, Status: Integer;
+  Status: Integer;
+  Text: String;
 begin
   Result := '';
-  Status := Run(Exe, '--driver-status');
-  while Status = 1 do begin
-    if SuppressibleMsgBox('Plug in the Mbox 2 now. Then click OK.', mbInformation, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
-      Result := 'The Mbox 2 has to be plugged in to install this.';
-      exit;
+  repeat
+    Status := Run(Exe, '--driver-status');  { auto.h }
+    if (Status = 0) or (Status = 2) then exit;
+    case Status of
+      3: Text := 'Another Digidesign or Avid device is connected, but not a full-size Mbox 2. This driver doesn''t work with the Mini, the Micro, the Pro or other models.';
+      4: Text := 'Windows sees a USB device that doesn''t answer properly. If that is the Mbox 2, try another cable, and plug it straight into the PC, without a hub.';
+    else
+      Text := 'Plug the Mbox 2 straight into the PC, without a hub. If it is plugged in already, try another USB port and another cable.';
     end;
-    Sleep(2000);
-    Status := Run(Exe, '--driver-status');
+    case SuppressibleTaskDialogMsgBox('Windows doesn''t see a full-size Mbox 2', Text + #13#10#13#10'You can also install now and plug it in later.',
+        mbInformation, MB_YESNOCANCEL, ['&Look again', '&Install without it'], 0, IDNO) of
+      IDNO: begin
+        NoMbox := True;
+        exit;
+      end;
+      IDCANCEL: begin
+        Result := 'Nothing was installed for the Mbox 2. You can run this again at any time.';
+        exit;
+      end;
+    end;
+  until False;
+end;
+
+{ Somebody may have shared the Mbox 2 with usbipd before, for WSL for example. Uninstalling gives that back. }
+procedure RememberSharing;
+var
+  Text: String;
+  Lines: TArrayOfString;
+  I, Before: Integer;
+begin
+  if RegValueExists(HKLM, SettingsKey, SharedBefore) then exit;
+  Before := 0;
+  if not FileExists(ExpandConstant('{app}\mbox2usbw.exe')) and Output(Usbipd, 'list', Text) then begin
+    Lines := StringSplit(Text, [#10], stExcludeEmpty);
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      if Pos('0dba:3000', Lines[I]) > 0 then begin
+        if Pos('(forced)', Lines[I]) > 0 then Before := 2
+        else if (Pos('Not shared', Lines[I]) = 0) and ((Pos('Shared', Lines[I]) > 0) or (Pos('Attached', Lines[I]) > 0)) then Before := 1;
+      end;
   end;
-  if Status = 0 then exit;
-  if Run(Usbipd, 'bind --force --hardware-id 0dba:3000') <> 0 then begin
-    Result := 'usbipd could not take over the Mbox 2.';
-    exit;
-  end;
-  for I := 1 to 20 do begin
-    if Run(Exe, '--driver-status') = 0 then exit;
-    Sleep(1000);
-  end;
-  Result := 'The USB driver did not start. Unplug the Mbox 2, plug it into the same socket and run this again.';
+  RegWriteDWordValue(HKLM, SettingsKey, SharedBefore, Before);
 end;
 
 { Before anything is copied, so a problem here leaves no half installation. }
@@ -197,8 +225,9 @@ begin
     Result := 'The Mbox 2 program that is running now did not stop. Restart Windows and run this again.';
     exit;
   end;
-  Result := TakeOverMbox(Exe);
+  Result := LookForMbox(Exe);
   if Result <> '' then exit;
+  RememberSharing;
   Old := GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
   Kinds := ['', '_x86', '_x64', '_arm64'];
   for I := 0 to GetArrayLength(Kinds) - 1 do begin
@@ -247,10 +276,14 @@ begin
       '<GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel>', '--auto',
       '<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>') then
     Problem := 'Windows did not accept the tasks that start the program.'
-  else if Run(Exe, '--repair') <> 0 then
-    Problem := 'The USB driver does not start. Unplug the Mbox 2, plug it into the same socket and run this again.'
+  else if (Run(Exe, '--set-up-socket') <> 0) or (Run(Exe, '--repair') <> 0) then begin
+    Problem := 'Its USB driver did not start. Unplug the Mbox 2, wait 10 seconds and plug it in again.';
+    Schtasks('/Run /TN "' + TaskName + '"');
+  end
   else if Schtasks('/Run /TN "' + TaskName + '"') <> 0 then
     Problem := 'The program did not start. Restart Windows.'
+  else if NoMbox and (Run(Exe, '--driver-status') <> 0) then
+    SuppressibleMsgBox('Installed. Now plug in the Mbox 2: Windows shows it within about 15 seconds.', mbInformation, MB_OK, IDOK)
   else begin
     Problem := 'Windows doesn''t show the Mbox 2 yet. The reason is in the log: %LOCALAPPDATA%\Mbox2Usb\driver.log';
     for I := 1 to 40 do begin
@@ -280,7 +313,8 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Text: String;
+  Text, Params: String;
+  Before: Cardinal;
   Shared: TArrayOfString;
   UsbipInUse, UsbipdInUse: Boolean;
 begin
@@ -289,8 +323,16 @@ begin
     Schtasks('/Delete /F /TN "' + TaskName + '"');
     Schtasks('/Delete /F /TN "' + RepairName + '"');
     Schtasks('/Delete /F /TN "' + SocketName + '"');
-    if FileExists(Usbipd) and (Run(Usbipd, 'unbind --hardware-id 0dba:3000') <> 0) then
-      SuppressibleMsgBox('The Mbox 2 was not given back to its normal driver. With it plugged in, run this as administrator:'#13#10#13#10'usbipd unbind --hardware-id 0dba:3000', mbError, MB_OK, IDOK);
+    { Nothing to give back if it was never plugged in. Naming the hardware covers every socket it was used in. }
+    if FileExists(Usbipd) and Output(Usbipd, 'state', Text) and (Pos('VID_0DBA', Uppercase(Text)) > 0) then begin
+      if Run(Usbipd, 'unbind --hardware-id 0dba:3000') <> 0 then
+        SuppressibleMsgBox('The Mbox 2 was not given back to its normal driver. With it plugged in, run this as administrator:'#13#10#13#10'usbipd unbind --hardware-id 0dba:3000', mbError, MB_OK, IDOK)
+      else if RegQueryDWordValue(HKLM, SettingsKey, SharedBefore, Before) and (Before > 0) then begin
+        Params := 'bind --hardware-id 0dba:3000';
+        if Before = 2 then Params := Params + ' --force';
+        Run(Usbipd, Params);
+      end;
+    end;
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Mbox2Usb');
   end else if CurUninstallStep = usPostUninstall then begin
     UsbipInUse := not Output(Usbip, 'port', Text) or (Pos('Port ', Text) > 0);

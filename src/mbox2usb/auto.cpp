@@ -350,16 +350,27 @@ int SetUpSocket() {
   return ok ? 0 : 1;
 }
 
-int DriverStatus() {
-  const probe::DeviceState state = probe::FindDevice();
-  return !state.present ? 1 : HasOurDriver(state) ? 0 : 2;
+// Whether a USB device is plugged in whose ID starts with this.
+static bool Present(const wchar_t* start) {
+  constexpr ULONG kFilter = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+  ULONG size = 0;
+  if (CM_Get_Device_ID_List_SizeW(&size, L"USB", kFilter) != CR_SUCCESS || !size) return false;
+  std::vector<wchar_t> ids(size);
+  if (CM_Get_Device_ID_ListW(L"USB", ids.data(), size, kFilter) != CR_SUCCESS) return false;
+  const std::wstring wanted = std::wstring(L"USB\\") + start;
+  for (const wchar_t* id = ids.data(); *id; id += wcslen(id) + 1) {
+    if (!_wcsnicmp(id, wanted.c_str(), wanted.size())) return true;
+  }
+  return false;
 }
 
-int VirtualPresent() {
-  ULONG size = 0;
-  // The size counts the empty string that ends the list.
-  return CM_Get_Device_ID_List_SizeW(&size, L"USB\\VID_1209&PID_0003", CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT) == CR_SUCCESS && size > 1 ? 0 : 1;
+int DriverStatus() {
+  const probe::DeviceState state = probe::FindDevice();
+  if (state.present) return HasOurDriver(state) ? 0 : 2;
+  return Present(L"VID_0DBA&") ? 3 : Present(L"VID_0000&") ? 4 : 1;
 }
+
+int VirtualPresent() { return Present(L"VID_1209&PID_0003") ? 0 : 1; }
 
 int StopAuto() {
   const HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, kStopEvent);

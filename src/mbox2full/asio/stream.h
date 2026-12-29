@@ -44,7 +44,7 @@ struct StreamStats {
   uint64_t input_dropped = 0;    // output packets left out to get back to the reported latency, after a stall
   uint64_t input_realigns = 0;   // silent output packets added to get back to it
   uint64_t capture_gaps = 0;     // input packets lost
-  uint64_t late_periods = 0;     // times the output ran dry, or output packets that failed
+  uint64_t late_periods = 0;     // times the output ran dry, or output transfers that failed, whichever is more
   uint64_t latency_changes = 0;  // -
   double max_process_us = 0;
   int measured_rate = 0;  // Hz, over the last second; 0 before that

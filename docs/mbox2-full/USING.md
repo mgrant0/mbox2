@@ -44,6 +44,8 @@ Connecting the Mbox 2's own S/PDIF output to its S/PDIF input isn't recommended.
 clock in a circle, which disturbs all its sound.
 
 ## If it doesn't work
+- **The installer doesn't find the Mbox 2:** plug it straight into the PC, without a hub, and try another USB port and another cable. You can
+  also install without it and plug it in later. It has to be the full-size Mbox 2.
 - **It doesn't come back after a minute in another USB socket:** unplug it, wait 10 seconds and plug it in again. That makes the driver set
   up the socket once more. Only if that doesn't help either, run the installer again with the Mbox 2 plugged in there.
 - **It isn't there:** the reason is on the last lines of the log. Open it with

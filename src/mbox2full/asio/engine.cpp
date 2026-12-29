@@ -141,7 +141,7 @@ bool Engine::Stream(Clock clock, std::string* error) {
   running_ = false;
   position_ = 0;
   frames_this_second_ = measured_ = 0;
-  packets_ = callbacks_ = dropped_ = added_ = gaps_ = late_ = 0;
+  packets_ = callbacks_ = dropped_ = added_ = gaps_ = late_ = failed_ = 0;
   max_process_us_ = 0;
   ResetEvent(ready_);
   thread_ = std::thread([this] { Run(); });
@@ -175,8 +175,8 @@ void Engine::Close() {
     device_.SelectAlternate(kInInterface, 0, &ignored);
     if (spdif_) device_.SelectAlternate(kSpdifInterface, 0, &ignored);
     const Stats s = stats();
-    Log("closed after %llu ms: output ran dry %llu, packets left out %llu, added %llu, input packets lost %llu", s.periods,
-        s.late_periods, s.input_dropped, s.input_realigns, s.capture_gaps);
+    Log("closed after %llu ms: output ran dry %llu, output transfers failed %llu, packets left out %llu, added %llu, input packets lost %llu", s.periods,
+        late_.load(), failed_.load(), s.input_dropped, s.input_realigns, s.capture_gaps);
   }
   if (!midi_transfers_.empty()) Drain(false);  // Restart() failed with MIDI still going
   device_.Close();
@@ -193,7 +193,7 @@ Engine::Stats Engine::stats() const {
   s.input_dropped = dropped_;
   s.input_realigns = added_;
   s.capture_gaps = gaps_;
-  s.late_periods = late_;
+  s.late_periods = std::max(late_.load(), failed_.load());  // one stall shows up in both
   s.max_process_us = max_process_us_;
   s.measured_rate = measured_;
   s.input_safety = queue_ms_ * hz_ / 1000 - frames_;
@@ -238,7 +238,7 @@ void Engine::Run() {
         bytes += transfer->urb.packets[i].length;
       }
       bad = bad || transfer->urb.length != bytes;  // never sent, though the status is OK
-      if (bad) ++late_;
+      if (bad) ++failed_;
     }
   }
   Drain(keep_midi_ && ok);
@@ -430,7 +430,7 @@ bool Engine::Align() {
   idle_fewest_ = INT_MAX;
   window_ = 0;
   if (!streaming_ && packets_ >= kWarmupPackets && ((measured && off == 0) || packets_ >= kAlignLimit)) {
-    dropped_ = added_ = late_ = gaps_ = 0;  // count from here: starting up isn't a glitch
+    dropped_ = added_ = late_ = failed_ = gaps_ = 0;  // count from here: starting up isn't a glitch
     streaming_ = true;
     SetEvent(ready_);
   }

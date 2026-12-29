@@ -21,7 +21,8 @@ int RepairDriver();
 // or there is no Mbox 2.
 int SetUpSocket();
 // For the installer, as exit codes.
-int DriverStatus();     // 0: the Mbox 2 has the VirtualBox USB driver; 1: no Mbox 2; 2: it has another driver
+int DriverStatus();     // 0: the Mbox 2 has the VirtualBox USB driver; 1: no Mbox 2; 2: it has another driver; 3: no Mbox 2, but
+                        // another Digidesign device; 4: no Mbox 2, but a USB device that Windows can't identify
 int VirtualPresent();   // 0: Windows has the virtual device
 
 }  // namespace mbox2usb

@@ -144,7 +144,7 @@ class Engine {
 
   int frames_this_second_ = 0;  // engine thread
   std::atomic<int> measured_{0};
-  std::atomic<uint64_t> packets_{0}, callbacks_{0}, dropped_{0}, added_{0}, gaps_{0}, late_{0};
+  std::atomic<uint64_t> packets_{0}, callbacks_{0}, dropped_{0}, added_{0}, gaps_{0}, late_{0}, failed_{0};
   std::atomic<double> max_process_us_{0};
 };
 

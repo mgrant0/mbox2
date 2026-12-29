@@ -35,6 +35,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   void Send(Server::Input input, Converter* converter, const uint8_t* audio, int frames);
   int WindowsRate();
   int RecordMode();
+  void CheckRate();
   void ChangeMode(int mode);
   void Process(const uint8_t* input, const uint8_t* spdif, uint8_t* output, int frames, int64_t position, int64_t time_ns) override;
   void DeviceLost() override;
@@ -51,6 +52,7 @@ class Bridge final : public mbox2::asio::Engine::Client, public mbox2::asio::Mid
   // shared.h. What an ASIO driver asks for; without one, S/PDIF is on while the computer records from it, and the rate is
   // the computer's.
   int mode_ = mbox2::asio::kRate;
+  int wrong_rate_ = 0;  // looks in a row at which the Mbox 2 ran at another rate than it was told, on its own clock
   int other_rate_ = 0;  // looks in a row at which the device on S/PDIF ran at the other rate
   int windows_rate_ = mbox2::asio::kRate;  // what the computer's streams want, or the last one did
   Converter to_windows_[Server::kInputCount], from_windows_;  // for streams at another rate than the Mbox 2

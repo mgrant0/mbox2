@@ -89,6 +89,7 @@ void Bridge::WatchMode() {
     if (wanted) asio_seen = now;
     if (server_->record_stats(Server::kSpdif).recording) record_seen = now;
     if (quit_ || lost_) continue;
+    CheckRate();
     const auto recently = [now](ULONGLONG seen) { return seen && now - seen <= kRateBack; };
     int mode = wanted;
     if (!mode && recently(asio_seen)) continue;
@@ -108,6 +109,16 @@ int Bridge::WindowsRate() {
     RegSetKeyValueW(HKEY_CURRENT_USER, mbox2::asio::kSettingsKey, kWindowsRate, REG_DWORD, &value, sizeof value);
   }
   return windows_rate_;
+}
+
+// It can refuse a rate, which would play everything at the wrong pitch. Logged once per change.
+void Bridge::CheckRate() {
+  const int hz = mbox2::asio::ModeRate(mode_), measured = engine_.stats().measured_rate;
+  if (mbox2::asio::ModeSpdif(mode_) || !measured || std::abs(measured - hz) < hz / 100) {
+    wrong_rate_ = 0;
+  } else if (++wrong_rate_ == kOtherRateLooks) {
+    mbox2::asio::Log("WARNING: the Mbox 2 runs at %d Hz instead of %d Hz. Unplug it and plug it in again.", measured, hz);
+  }
 }
 
 // S/PDIF on. The device connected there sets the rate; Windows' audio is only converted if we know about it.
