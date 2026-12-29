@@ -14,7 +14,7 @@
 There is no official release yet, only test builds. This is the newest one, from 29 December 2026:
 
 1. Sign in to GitHub; it doesn't give these files to visitors.
-2. Open **[the newest test build](https://github.com/mgrant0/mbox2/actions/runs/52522158276)** and scroll down to **Artifacts**.
+2. Open **[the newest test build](https://github.com/mgrant0/mbox2/actions/runs/52525633758)** and scroll down to **Artifacts**.
 3. Download the file that ends in **`x64.exe`** for an Intel or AMD PC, or in **`arm64.exe`** for an ARM PC. **Nobody has tried the ARM one
    with a Mbox 2 yet.**
 
