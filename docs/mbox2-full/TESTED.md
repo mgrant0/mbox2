@@ -10,6 +10,11 @@ Other versions may work too; nobody has told us yet. **[Please tell us about you
 
 usbip-win2 before 0.9.8.1 can crash Windows. The installer refuses it.
 
+## Two music programs at once
+Ableton Live 12 and Guitar Rig 7 played through the Mbox 2 at the same time on the desktop, at 48 kHz with buffers of 256. The Mbox 2's outputs
+were connected to its line inputs and recorded: for 37 seconds, Ableton's test tone had no gaps and every click of Guitar Rig's metronome came
+on time. It was the same while Windows played and recorded too.
+
 ## S/PDIF input
 Two music CDs in a Sony Blu-ray player, its coaxial digital output connected to the Mbox 2's S/PDIF input, on the ThinkPad X1 Carbon:
 

@@ -144,8 +144,11 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     and goes on, for as long as it takes; before, MIDI ended after 20 errors. Checked with a build that broke it twice a second.
   - ASIO programs and Windows are summed first and limited once; a driver that can't get the lock while connecting is refused; the
     order of keep_midi_ and quit_; WSACleanup. `sharetest` checks the first two.
-  - Known, not done: checking the measured rate after a change; less allocating on the audio thread; an installer that undoes everything
-    if it fails halfway, and that leaves a binding alone that was there before; several Windows users at once.
+  - Known, not done: less allocating on the audio thread; several Windows users at once; an installer that takes back its files and tasks
+    if it fails halfway.
+  - Since 2026-12-29: `Bridge::CheckRate` logs a WARNING if the measured rate stays more than 1% off the one asked for (own clock only). The
+    installer binds the Mbox 2 last, not first, so an aborted install leaves it as it was, and `SharedBefore` (HKLM SOFTWARE\Mbox2Usb: 0, 1 or
+    2 = forced) makes uninstalling give back an earlier usbipd binding. That last part is untried with a real earlier binding.
 - 44.1 kHz for Windows' streams, 2026-12-23: each format has both rates, set per endpoint (class request SET_CUR). `Bridge::WindowsRate`
   picks the Mbox 2's: it changes only if no open stream wants the rate it has, and playback counts more than recording. Streams at the
   other rate go through a `Converter`. The last rate is kept (HKCU WindowsRate) for the next start. A change takes about 0.1 s; playback
@@ -192,6 +195,8 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - Full round on the owner's PC with /SILENT: install 15 s, uninstall leaves nothing, install, install over it. Then Windows sound, ASIO
     and 500 MIDI notes each way fine. Untried: winget getting the helpers, the offer to remove them, the wizard's pages by hand,
     replacing the ASIO driver while a program has it loaded (it is renamed first).
+  - Without the Mbox 2, 2026-12-29: the wizard by hand with it unplugged, "Install without it", then plugged in: bound and connected 5 s
+    later. Uninstalling unbound all six sockets it had been used in and left another device's binding alone.
   - ARM: the registry has one ASIO driver for ARM and emulated Intel programs, so mbox2fullasio.dll there is a pure forwarder to
     mbox2fullasio_arm64.dll and _x64.dll (src/mbox2full/CMakeLists.txt). Built and load-tested only on GitHub.
 - The first ASIO driver was uninstalled from the owner's PC on 2026-12-22, at the owner's request.
@@ -208,7 +213,11 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     for all: the program follows the driver that connected last, the others lose their session and ask their host for a reset.
     Checked: `sharetest` (four at once, one stalling, one leaving, every sample right; `sharetest together` runs only that and the rules
     above); real Mbox 2: three at 48 kHz with buffers 64, 128 and 256, 32- and 64-bit, one killed, Windows recording, no dropouts; two at
-    44.1. Untried: real music programs together, and whether hosts obey that reset request after another one changes S/PDIF.
+    44.1. Real music programs, 2026-12-29: Ableton Live 12 and Guitar Rig 7 at 48 kHz, buffers 256. Live was set to 44.1 and took 48 by
+    itself, with its rate setting greyed out. By loop cable, 37 s: Live's test tone without a skip, all 75 clicks of Guitar Rig's
+    metronome on time; again with Windows playing at 44.1 and recording. Untried: whether hosts obey that reset request after another one
+    changes S/PDIF.
+  - With a loop cable, Guitar Rig howls: it plays its input. Keep the way back quieter than the way out (monitor volume at a quarter).
   - 32-bit programs, 2026-12-23: the same driver built as Win32 (`build-x86`, installed as mbox2fullasio_x86.dll, registered in the 32-bit
     registry). The program stays 64-bit; `shared.h` asserts the common layout. Checked: `sharetest` as 32-bit, and 32-bit `asiotest` on the
     real Mbox 2 at 44.1/256, 48/64 and 44.1/64 without a dropout. Untried in a real 32-bit music program.
