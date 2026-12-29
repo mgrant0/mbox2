@@ -283,7 +283,7 @@ begin
   else if Schtasks('/Run /TN "' + TaskName + '"') <> 0 then
     Problem := 'The program did not start. Restart Windows.'
   else if NoMbox and (Run(Exe, '--driver-status') <> 0) then
-    SuppressibleMsgBox('Installed. Now plug in the Mbox 2: Windows shows it within about 15 seconds.', mbInformation, MB_OK, IDOK)
+    SuppressibleMsgBox('Installed. When you plug in the Mbox 2, it will be recognized automatically.', mbInformation, MB_OK, IDOK)
   else begin
     Problem := 'Windows doesn''t show the Mbox 2 yet. The reason is in the log: %LOCALAPPDATA%\Mbox2Usb\driver.log';
     for I := 1 to 40 do begin
