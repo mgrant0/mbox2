@@ -227,7 +227,10 @@ int RunAuto(const AutoOptions& options) {
   g_ended = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   // Without a window Windows 11 may otherwise treat this as unimportant: slower cores and coarser timers.
   PROCESS_POWER_THROTTLING_STATE full{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
-  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full, sizeof full);
+  if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full, sizeof full)) {  // Windows 10 doesn't know the second one
+    full.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full, sizeof full);
+  }
   DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS subscribe{OnPower, nullptr};
   HPOWERNOTIFY power = nullptr;
   if (PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &subscribe, &power)) Log("no notice of sleep available");

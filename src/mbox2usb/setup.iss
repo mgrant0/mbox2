@@ -26,11 +26,13 @@ LicenseFile={#Stage}\LICENSE.txt
 InfoBeforeFile=setup-info.txt
 OutputDir={#Stage}\..
 OutputBaseFilename=Mbox2-Setup-{#Version}-{#Arch}
-MinVersion=10.0.22000
 #if Arch == "arm64"
+MinVersion=10.0.22000
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
 #else
+; Windows 10 1903, which usbip-win2 needs.
+MinVersion=10.0.18362
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 #endif
