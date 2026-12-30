@@ -19,6 +19,7 @@ constexpr int kWrongRateLooks = 8;     // before reporting it
 constexpr size_t kRoom = 96;  // MIDI bytes waiting (about 30 ms at MIDI's speed) before the computer has to wait
 static_assert(kFrameBytes == mbox2::asio::kFrameBytes);
 static_assert(kFrames == mbox2::asio::kSharedBlock && kFrameBytes == mbox2::asio::kSharedFrameBytes);
+constexpr DWORD kFillAtOnce = 4;  // ms
 constexpr DWORD kHold = 1000;  // ms a stream that just starts is kept waiting for the Mbox 2 to change its rate
 constexpr wchar_t kWindowsRate[] = L"WindowsRate";  // in the settings: the last one, so the first sound needs no change
 
@@ -82,6 +83,7 @@ void Bridge::Send(Server::Input input, Converter* converter, const uint8_t* audi
 }
 
 void Bridge::WatchMode() {
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);  // Windows' audio is silent while it changes the rate
   ULONGLONG asio_seen = 0, record_seen = 0;  // 0: long ago
   while (!quit_) {
     const int wanted = share_.Wanted(kRateLook);
@@ -140,10 +142,16 @@ void Bridge::ChangeMode(int mode) {
   std::atomic<bool> done{false};
   const bool hold = !server_->play_stats().playing;
   std::thread filler([&] {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    timeBeginPeriod(1);
     const DWORD start = timeGetTime();
-    for (DWORD n = 0; !done; Sleep(1)) {
-      for (; n < timeGetTime() - start; ++n) server_->Idle(!hold || n > kHold);
+    // If it comes late all the same, the silence lasts longer: catching up at once would take more than Windows has ready.
+    for (DWORD last = start; !done; Sleep(1)) {
+      const DWORD now = timeGetTime();
+      for (DWORD n = std::min(now - last, kFillAtOnce); n; --n) server_->Idle(!hold || now - start > kHold);
+      last = now;
     }
+    timeEndPeriod(1);
   });
   mode_ = mode;
   std::string error;

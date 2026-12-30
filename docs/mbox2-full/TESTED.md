@@ -47,7 +47,7 @@ of them crashing on purpose, and MIDI notes went both ways. The PC was in normal
 | A tone out of the monitor outputs and back into input 1, 7.3 hours in 958 pieces | no skips |
 | ASIO programs, 2640 runs with buffers from 64 to 1024 | nothing lost |
 | Windows records | nothing lost |
-| Windows plays (silence) | 19 short gaps, about 2 an hour; the cause isn't known yet |
+| Windows plays (silence) | 19 short gaps, about 2 an hour, most likely while the sample rate changed (nearly 1000 times that night); fixed since |
 | MIDI, 984 checks of 2000 notes | all arrived |
 | The program's memory, handles and threads | didn't grow |
 

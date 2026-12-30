@@ -267,8 +267,11 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
   - Open: a pause above about 10 ms still loses sound. Before that waiting, in 9 hours of `stress.py` with a minute of heavy load every 20 minutes: about 2
     short losses an hour outside the load, cause not established. No crash, nothing growing, all MIDI intact.
     8.5 hours on 2026-12-29 (9db1c1d, no added load, `--loop-cable`): ASIO, recording, MIDI and the tone without a loss. Windows playback had 19
-    gaps in `play_stats`; winplay saw 27 late turns in 17 of 50 pieces. Not established: whether they fall on the 966 changes of rate or S/PDIF.
-    `winplay` and the server don't log when a gap happens; that is the first thing to add.
+    gaps in `play_stats`; winplay saw 27 late turns in 17 of 50 pieces.
+    Cause found 2026-12-30: `ChangeMode`'s thread that keeps Windows' streams going had normal priority. When it was late it caught up at once and
+    took more than the 7.7 to 20 ms Windows has waiting. Not proven for that night, as gaps weren't timed. 40 s of constant rate changes, playing
+    silence: with 12 busy processes on 12 threads 4355 gaps before, 0 with the fix; with 6 busy processes 1 and 0. Steady playback showed none
+    with load on the processor, disk or local network. A pause of 10 ms in the engine's thread does cause one, but ASIO loses sound then too.
 - USB ID: 1209:DB02 requested on 2026-12-23, https://github.com/pidcodes/pidcodes.github.com/pull/1487. Use it only once that is merged:
   `device.h`, `auto.cpp` (VirtualPresent) and `linuxtest.py`. Windows then makes new sound device entries.
 - Before a release: a USB ID of our own (1209:0003 is a pid.codes test ID; theirs are free for open source), GPL-3 like
