@@ -2,7 +2,7 @@
 
 ## Before you start
 - **Only the full-size Mbox 2** is supported at this time (the one with MIDI and S/PDIF sockets pictured in the README.md), with Avid's own firmware. Not the Mini, Micro or Pro.
-- 64-bit Windows 11.
+- 64-bit Windows 11, or Windows 10 version 1903 or later (Intel and AMD PCs only). **Windows 10 is new:** so far it has only been installed on one laptop.
 - Nothing is written to the Mbox 2, this does not install any firmware in the Mbox 2.
 - This installs two signed drivers from other open-source projects:
   [usbipd-win](https://github.com/dorssel/usbipd-win) and [usbip-win2](https://github.com/vadimgrn/usbip-win2). The second has

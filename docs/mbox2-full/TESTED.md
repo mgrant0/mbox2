@@ -7,6 +7,7 @@ Other versions may work too; nobody has told us yet. **[Please tell us about you
 | 11 Pro 24H2 | Intel, x64 | 1.38 | 5.3.0 | 0.9.8.1 | `4cc76fe` | `regress/run.py --midi`; Ableton Live 12 with an earlier version | Works | mgrant0, December 2026 |
 | 11 Pro Insider, build 26320 | Lenovo ThinkPad X1 Carbon Gen 6, Intel USB | 1.38 | not noted | 0.9.8.1 | test build, 24 December | Playing, recording and ASIO with test programs, 15 minutes, mostly under heavy load; uninstalling. Version `cee4486`: [S/PDIF input](#spdif-input) | Works | mgrant0, December 2026 |
 | 11 Home, build 26300 | Lenovo Yoga 9 15IMH5, Intel USB | 1.38 | not noted | 0.9.8.1 | test build, 24 December | Playing, recording and ASIO with test programs, 15 minutes, mostly under heavy load; uninstalling | Works; a few short dropouts under heavy load | mgrant0, December 2026 |
+| 10 Pro, version not noted | Laptop, x64 | 1.38 | not noted | not noted | test build of `ac9d091` | Installing | Installs, and its inputs and outputs appear in Windows; sound not tried yet | mgrant0, December 2026 |
 
 usbip-win2 before 0.9.8.1 can crash Windows. The installer refuses it.
 
