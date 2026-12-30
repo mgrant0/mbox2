@@ -266,6 +266,9 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     `transfer.c` returns only a total length, while the Mbox 2's packets vary at 44.1 kHz.
   - Open: a pause above about 10 ms still loses sound. Before that waiting, in 9 hours of `stress.py` with a minute of heavy load every 20 minutes: about 2
     short losses an hour outside the load, cause not established. No crash, nothing growing, all MIDI intact.
+    8.5 hours on 2026-12-29 (9db1c1d, no added load, `--loop-cable`): ASIO, recording, MIDI and the tone without a loss. Windows playback had 19
+    gaps in `play_stats`; winplay saw 27 late turns in 17 of 50 pieces. Not established: whether they fall on the 966 changes of rate or S/PDIF.
+    `winplay` and the server don't log when a gap happens; that is the first thing to add.
 - USB ID: 1209:DB02 requested on 2026-12-23, https://github.com/pidcodes/pidcodes.github.com/pull/1487. Use it only once that is merged:
   `device.h`, `auto.cpp` (VirtualPresent) and `linuxtest.py`. Windows then makes new sound device entries.
 - Before a release: a USB ID of our own (1209:0003 is a pid.codes test ID; theirs are free for open source), GPL-3 like

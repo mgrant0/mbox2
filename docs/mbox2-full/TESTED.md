@@ -38,9 +38,21 @@ did an ASIO program with a buffer of 128, at 48 kHz. A packet is 1 ms of sound g
 | ThinkPad X1 Carbon Gen 6, Core i7-8550U | 0 |
 | Yoga 9 15IMH5, Core i9-10980HK | 6 |
 
-### Over 9 hours
-On the desktop, playing, recording and MIDI, with a minute of heavy load every 20 minutes: about 2 losses of 1 or 2 ms an hour outside the heavy
-load. All MIDI arrived, nothing crashed, and the program's memory use didn't grow.
+### Overnight
+On the desktop, 8.5 hours on 29 December 2026. Windows played and recorded without a break, while ASIO programs came and went at both rates, some
+of them crashing on purpose, and MIDI notes went both ways. The PC was in normal use for the first half hour.
+
+| What | Result |
+|---|---|
+| A tone out of the monitor outputs and back into input 1, 7.3 hours in 958 pieces | no skips |
+| ASIO programs, 2640 runs with buffers from 64 to 1024 | nothing lost |
+| Windows records | nothing lost |
+| Windows plays (silence) | 19 short gaps, about 2 an hour; the cause isn't known yet |
+| MIDI, 984 checks of 2000 notes | all arrived |
+| The program's memory, handles and threads | didn't grow |
+
+An earlier 9 hours, with a version from 23 December and a minute of heavy load every 20 minutes, had about 2 losses of 1 or 2 ms an hour outside
+the load.
 
 ### Next to a Focusrite Scarlett Solo
 A Scarlett Solo (4th Gen) and the Mbox 2 playing at the same time on the desktop, at 48 kHz:

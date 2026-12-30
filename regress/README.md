@@ -19,10 +19,10 @@ For the 32-bit tests, also build `asiotest` and `sharetest` in `build-x86`.
 
 ## Hours of use
 ```powershell
-python regress/stress.py 4 --midi Uno
+python regress/stress.py 4 --midi Uno --loop-cable
 ```
 
 Plays, records, sends notes, and starts, stops and crashes ASIO programs at both rates for 4 hours. It fails if the program's memory, handles
-or threads keep growing, or if sound or notes get lost. Leave the PC alone meanwhile. Without the cable, leave out `--midi Uno`.
+or threads keep growing, or if sound or notes get lost. Leave the PC alone meanwhile. Leave out `--midi Uno` or `--loop-cable` without that cable.
 
 The other files here are the single tests; each says at its top what it does.
