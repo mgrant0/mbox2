@@ -37,9 +37,16 @@
   - Real source, 2026-12-24 (laptop, `cee4486`; two CDs in a Sony Blu-ray player, 44.1 kHz, 16-bit): locked at 44099.9 to 44100.0 Hz, no
     lost packets. Two takes of a track are bit-identical for 92 s, with the other CD for the 40 s they share (the player had started one
     of them 53 s later in the track). ASIO and Windows bit-identical in all four takes. Windows alone: it went from 48000 to 44100 by itself
-    2.9 s after the input came on; until then the recording is unusable. Untested: a source at 48 kHz, losing the signal and getting it back.
+    2.9 s after the input came on; until then the recording is unusable.
     Since 2026-12-29 it follows after about 0.5 s (`SettledRate`: four windows of 0.1 s that agree) and the next recording starts with the rate
-    the last one had. Tried only with simulated packets so far (`resampletest`), not with a source.
+    the last one had. With a source, 2026-12-30: 0.65 s
+    from switching the input on to the second change of rate, sound right after 1.0 to 1.1 s.
+  - Popcorn Hour A-210 (coaxial), 2026-12-30, installed version = 72c39f8: 44.1 and 48 kHz, 16 and 24-bit, WAV and FLAC exact against the files
+    (ASIO compared by the top 16 bits, Windows by all 24). 560 s at 44.1 through ASIO and 240 s at 48 through Windows without a difference. The
+    player's rate changing while Windows records: exact from the file's first samples. While an ASIO program records: every sample arrives, but
+    the program keeps its rate, so pitch and speed are wrong until it is changed there. When stopped, the player goes on sending silence.
+    Control: `http://PLAYER:8008/playback?arg0=start_aod&arg1=NAME&arg2=URL&arg3=show&arg4=disable`, `stop_aod`, `get_current_aod_info`.
+    It needs a web server that supports ranges. Untested: pulling the cable and plugging it back in.
 - 44.1 kHz works on this unit (2026-12-23, `mbox2probe both --in 4 --alts 43 --start-rate 44100 --rates 03:44100,85:44100`, own clock):
   44.098 frames/ms in, feedback 44.097, no errors, noise as at 48 kHz; asking at startup or after selecting both do it, and it goes back
   to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). In the driver since 2026-12-23:

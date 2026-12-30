@@ -21,7 +21,14 @@ Two music CDs in a Sony Blu-ray player, its coaxial digital output connected to 
 - **No sound was lost.** Two recordings of the same track were the same, sample for sample: for 92 seconds with one CD, and with the other for
   the 40 seconds that both recordings had in common.
 - **Windows and ASIO recorded the same,** sample for sample, at the same time, in all four recordings of about 90 seconds.
-- **The Mbox 2 followed the player's clock,** at 44.1 kHz. A device at 48 kHz hasn't been tried yet.
+- **The Mbox 2 followed the player's clock,** at 44.1 kHz.
+
+A Popcorn Hour A-210 media player playing test files, its coaxial digital output connected to the Mbox 2's S/PDIF input, on the desktop, 30 December 2026:
+
+- **Exact at 44.1 and 48 kHz.** WAV and FLAC files, 16-bit and 24-bit: every recorded sample was the file's.
+- **No sound was lost in longer recordings:** 9 minutes at 44.1 kHz in an ASIO program, and 4 minutes at 48 kHz in Windows.
+- **Windows found a changed rate by itself.** A recording that started at the wrong rate was right after about 1.1 seconds. When the player
+  changed between two files, with a pause of about 5 seconds, the next file was exact from its start.
 
 ## Small dropouts
 Very short ones can happen now and then, mostly while the PC is very busy. Other USB audio interfaces have them too: with the same heavy load on
