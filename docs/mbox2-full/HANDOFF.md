@@ -46,7 +46,10 @@
     player's rate changing while Windows records: exact from the file's first samples. While an ASIO program records: every sample arrives, but
     the program keeps its rate, so pitch and speed are wrong until it is changed there. When stopped, the player goes on sending silence.
     Control: `http://PLAYER:8008/playback?arg0=start_aod&arg1=NAME&arg2=URL&arg3=show&arg4=disable`, `stop_aod`, `get_current_aod_info`.
-    It needs a web server that supports ranges. Untested: pulling the cable and plugging it back in.
+    It needs a web server that supports ranges.
+    Cable pulled and put back, 4 times at 48 kHz (2 Windows, 2 ASIO), 15 to 25 s out: the Mbox 2 holds the last sample or gives zeros, runs on
+    its own clock (about 40 to 70 frames off by the end), and is exact again afterwards, no change of rate or lost packets. One pull gave 21
+    frames at full scale. In ASIO about 0.1 s was wrong after plugging in. The software doesn't filter that.
 - 44.1 kHz works on this unit (2026-12-23, `mbox2probe both --in 4 --alts 43 --start-rate 44100 --rates 03:44100,85:44100`, own clock):
   44.098 frames/ms in, feedback 44.097, no errors, noise as at 48 kHz; asking at startup or after selecting both do it, and it goes back
   to 48000. Playback at 44.1 was measured, not listened to. Higher rates: not supported (USB 1.1). In the driver since 2026-12-23:

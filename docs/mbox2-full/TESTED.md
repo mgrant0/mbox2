@@ -29,6 +29,8 @@ A Popcorn Hour A-210 media player playing test files, its coaxial digital output
 - **No sound was lost in longer recordings:** 9 minutes at 44.1 kHz in an ASIO program, and 4 minutes at 48 kHz in Windows.
 - **Windows found a changed rate by itself.** A recording that started at the wrong rate was right after about 1.1 seconds. When the player
   changed between two files, with a pause of about 5 seconds, the next file was exact from its start.
+- **Pulling the S/PDIF cable out** gave silence, and after plugging it back in the sound was exact again, without doing anything else: four times
+  out of four, twice in Windows and twice in an ASIO program. One of the four pulls made a very short, loud click (0.4 ms) in the recording.
 
 ## Small dropouts
 Very short ones can happen now and then, mostly while the PC is very busy. Other USB audio interfaces have them too: with the same heavy load on
