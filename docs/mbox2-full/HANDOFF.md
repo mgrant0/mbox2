@@ -290,8 +290,14 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     known. One run had the output late once and 4 ms of input lost.
     What the gaps look like, 2026-12-31, each one logged (2.5 hours, 3 gaps): Windows has two transfers of 10 ms, skips a turn, and sends the next
     one 0.3 to 0.4 ms after the reply to the last, so 0.3 to 0.4 ms of silence. At one of them winplay was asked late at the same millisecond. Why Windows skips
-    a turn isn't known. Fix: `Server::Pull` replies `kEarlyMs` (5 ms) before a transfer ends. Windows' sound is up to 5 ms later for it, ASIO isn't.
-    `skiptest.py` skips 79 turns: 31 ms of silence before, none with the fix.
+    a turn isn't known; load on the processor alone didn't do it. Replying 5 ms before a transfer ends wasn't enough: 2 more in 3.3 hours.
+    With 10 ms, after a skipped turn Windows can stay one transfer short until the stream closes (three times in 3 hours, each until winplay ended),
+    so a fixed reserve helps only once. (That run's own log slowed the program down, so its losses in ASIO say nothing.) Acting on it:
+    `Server::Early` replies 10 ms before the end, but at most half of what the computer had sent at once: more broke Linux with a 10 ms buffer at
+    44.1 kHz. If it stays short for 200 ms, that much earlier, and Windows sends more at once. Windows' sound is about 10 ms later for it, ASIO isn't.
+    The thread that receives the transfers now has the highest priority like the others; no proof that it mattered.
+    `skiptest.py`: silence with turns skipped 31 to 34 ms before, 0 now; one transfer short and 14 ms late 13 times, 282 ms before, 0 now.
+    `driver.log` says at each disconnect how close it came ("Windows' sound came late but in time").
 - Issue 1 (nepnep45), 2026-12-31: Windows 11 build 26300.10251, laptop PHN16-71, Intel USB controller 8086:7A60, rejects a Mbox 2 with the same
   firmware 1.38 before any driver is involved. USBHUB3 events: 75 (device descriptor invalid) three times, then 176 with codes 57, 61, 87, 88, 100 and 74
   (configuration descriptor invalid). Not better through a hub. A Windows 10 21H2 PC recognises the same unit.

@@ -34,11 +34,12 @@ constexpr uint32_t kMaxPackets = 1024;
 // Playback starts once this much waits, or after kStartWait for a computer that sends less at a time.
 constexpr size_t kStartMs = 10;
 constexpr int kStartWait = 5 * 48;
-// A transfer counts as played this long before its end, so the next one comes in time.
-constexpr size_t kEarlyMs = 5;
+// A transfer counts as played this long before its end, so the next one comes in time. See Early().
+constexpr size_t kEarlyMs = 10;
 // Recorded audio kept for a computer that has no transfer waiting.
 constexpr size_t kMaxRecorded = 20 * 48 * kFrameBytes;
 constexpr int64_t kClock = 7056;  // a frame is a whole number of these at both rates
+constexpr int64_t kSentWindow = 200 * kClock;
 
 #ifdef _WIN32
 void CloseSocket(std::intptr_t s) { closesocket(static_cast<SOCKET>(s)); }
@@ -263,6 +264,9 @@ void Server::Queue(const std::vector<uint8_t>& reply) {
 }
 
 void Server::Attached(std::intptr_t s) {
+#ifdef _WIN32
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);  // Windows' audio comes in here, in time or not
+#endif
   {
     std::lock_guard lock(mutex_);
     socket_ = s;
@@ -454,6 +458,7 @@ bool Server::Control(const uint8_t setup[8], const std::vector<uint8_t>& data, s
       }
       started_ = ran_dry_ = false;
       waited_ = 0;
+      NewStream();
       return true;
     default:
       return false;
@@ -512,9 +517,38 @@ void Server::Play(uint32_t sequence, uint32_t length, const std::vector<uint8_t>
   std::lock_guard lock(mutex_);
   if (playback_.empty() && !started_) waited_ = 0;
   if (ran_dry_) ++play_.gaps;
+  if (started_) {
+    const int left = static_cast<int>(queued_ / kFrameBytes);
+    play_.least = std::min(play_.least, left);
+    if (left < static_cast<int>(kEarlyMs) * play_rate_ / 2000) ++play_.close;
+  }
   ran_dry_ = false;
   queued_ += p.data.size();
+  size_t sent = p.data.size();
+  for (const Playback& q : playback_) sent += q.finished ? 0 : q.data.size() - q.taken;
+  most_sent_ = std::max(most_sent_, sent);
+  recently_sent_ = std::max(recently_sent_, sent);
+  if (clock_ - sent_since_ >= kSentWindow) {
+    const size_t missing = most_sent_ - recently_sent_;
+    if (!missing_ && missing >= most_sent_ / 4) ++play_.refills;
+    missing_ = missing >= most_sent_ / 4 ? missing : 0;
+    recently_sent_ = 0;
+    sent_since_ = clock_;
+  }
   playback_.push_back(std::move(p));
+}
+
+void Server::NewStream() {
+  most_sent_ = recently_sent_ = missing_ = 0;
+  sent_since_ = clock_;
+}
+
+// How much sound may be left, in bytes, when a transfer is reported as played. Windows has two transfers of 10 ms. Sometimes it skips
+// a turn, and the next one comes only after the last was reported: the rest bridges that. It then often stays one transfer short until
+// the stream ends; reporting that much earlier brings the rest back, and the delay to what it was. A computer that sends little
+// at a time would run dry itself if all of it were reported at once, so for that one it is less.
+size_t Server::Early() const {
+  return std::min(kEarlyMs * static_cast<size_t>(play_rate_) / 1000 * kFrameBytes, most_sent_ / 2) + missing_;
 }
 
 // Tells the computer that a transfer was played, with every packet as sent.
@@ -559,11 +593,10 @@ void Server::Pull(uint8_t* out, int frames) {
     playback_.pop_front();
     if (!want) break;
   }
-  // Windows has two transfers of 10 ms. Sometimes it skips a turn, and sends the next one only after the last was finished.
   size_t left = 0;
   for (Playback& p : playback_) {
     left += p.data.size() - p.taken;
-    if (!started_ || left > kEarlyMs * static_cast<size_t>(play_rate_) / 1000 * kFrameBytes) break;
+    if (!started_ || left > Early()) break;
     if (!p.finished) Finish(&p);
   }
   if (started_) play_.fewest = std::min(play_.fewest, static_cast<int>(queued_ / kFrameBytes));

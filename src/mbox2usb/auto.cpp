@@ -197,6 +197,7 @@ bool Session(const AutoOptions& options) {
     const auto record = server.record_stats(Server::kLine), spdif = server.record_stats(Server::kSpdif);
     Say(std::string("disconnecting: ") + why);
     Log("played %llu frames, %llu gaps; recorded %llu frames, %llu gaps, from S/PDIF %llu and %llu", play.frames, play.gaps, record.frames, record.gaps, spdif.frames, spdif.gaps);
+    if (play.least < 1 << 30) Log("Windows' sound came late but in time %llu times, at worst with %d frames left; it stayed short %llu times", play.close, play.least, play.refills);
   } else {
     Say("waiting: usbip.exe: " + (text.empty() ? "error " + std::to_string(code) : text));
   }

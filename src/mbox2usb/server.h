@@ -40,6 +40,9 @@ class Server {
   struct PlayStats {
     uint64_t frames = 0;  // of the computer's audio taken
     uint64_t gaps = 0;    // times it came too late, in the middle of playing
+    uint64_t close = 0;   // times it came with less than half of the reserve left
+    uint64_t refills = 0; // times it stayed a transfer short, see Server::Early()
+    int least = 1 << 30;  // frames that were left when it came latest, without the gaps
     int fewest = 0;       // frames left waiting at the worst moment since the last call
     bool playing = false;
   };
@@ -111,6 +114,8 @@ class Server {
   void Reply(uint32_t sequence, int32_t status, uint32_t actual, const uint8_t* data, size_t size);
   void Deliver();
   void Finish(Playback* played);
+  void NewStream();
+  size_t Early() const;
   void PushTo(Record* record, const uint8_t* in, int frames);
   void DeliverRecording(Record* record);
 
@@ -137,6 +142,9 @@ class Server {
   bool started_ = false;    // audio is being taken; before that a little has to collect
   bool ran_dry_ = false;    // it was, and ran out; a gap if more comes without a stop in between
   int waited_ = 0;          // frames of silence since the first transfer
+  size_t most_sent_ = 0;    // the most the computer had sent without being told it was played, in this stream
+  size_t recently_sent_ = 0, missing_ = 0;  // the same since sent_since_; how much less that was in the time before
+  int64_t sent_since_ = 0;
   int64_t clock_ = 0;       // time pulled altogether, in 1/kClock ms
   int play_rate_ = kDefaultRate;
   Milliseconds play_idle_;
