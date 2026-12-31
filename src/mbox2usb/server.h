@@ -74,6 +74,7 @@ class Server {
     uint32_t length;
     std::vector<uint8_t> data;     // the packets' audio, joined
     size_t taken;
+    bool finished;                 // the computer was told so
   };
   struct Recording {
     uint32_t sequence;
@@ -109,6 +110,7 @@ class Server {
   void Queue(const std::vector<uint8_t>& reply);
   void Reply(uint32_t sequence, int32_t status, uint32_t actual, const uint8_t* data, size_t size);
   void Deliver();
+  void Finish(Playback* played);
   void PushTo(Record* record, const uint8_t* in, int frames);
   void DeliverRecording(Record* record);
 

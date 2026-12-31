@@ -52,8 +52,8 @@ def all_ok(name, *results): report('ok' if all(r[0] for r in results) else 'FAIL
 def connected(): return os.path.exists(INSTALLED) and subprocess.run([INSTALLED, '--virtual-present']).returncode == 0
 
 def without_device():
-    print('Without a Mbox 2'); conversion = start(exe('resampletest')); stall = py('stalltest.py', exe('mbox2usb'))
-    lines('sample rate conversion', finish(conversion)); lines('Windows stops reading: the sound goes on, and it connects again', finish(stall))
+    print('Without a Mbox 2'); conversion = start(exe('resampletest')); stall = py('stalltest.py', exe('mbox2usb')); skip = py('skiptest.py', exe('mbox2usb'))
+    lines('sample rate conversion', finish(conversion)); lines('Windows stops reading: the sound goes on, and it connects again', finish(stall)); lines('Windows skips a turn: the sound goes on', finish(skip))
     lines('ASIO: sharing, mixing, several programs', finish(start(exe('sharetest'))))  # alone: it measures time
     if os.path.exists(exe('sharetest', X86)): lines('the same for 32-bit programs', finish(start(exe('sharetest', X86), 'together')))
     else: report('skipped', 'the same for 32-bit programs', 'build-x86 has no sharetest')

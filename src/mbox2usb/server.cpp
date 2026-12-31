@@ -34,6 +34,8 @@ constexpr uint32_t kMaxPackets = 1024;
 // Playback starts once this much waits, or after kStartWait for a computer that sends less at a time.
 constexpr size_t kStartMs = 10;
 constexpr int kStartWait = 5 * 48;
+// A transfer counts as played this long before its end, so the next one comes in time.
+constexpr size_t kEarlyMs = 5;
 // Recorded audio kept for a computer that has no transfer waiting.
 constexpr size_t kMaxRecorded = 20 * 48 * kFrameBytes;
 constexpr int64_t kClock = 7056;  // a frame is a whole number of these at both rates
@@ -288,7 +290,7 @@ void Server::Attached(std::intptr_t s) {
         }
       }
       for (auto it = playback_.begin(); it != playback_.end() && !removed; ++it) {
-        if (it->sequence != target) continue;
+        if (it->sequence != target || it->finished) continue;
         queued_ -= it->data.size() - it->taken;
         playback_.erase(it);
         removed = true;
@@ -446,6 +448,10 @@ bool Server::Control(const uint8_t setup[8], const std::vector<uint8_t>& data, s
         return true;
       }
       play_alternate_ = low;
+      while (!playback_.empty() && playback_.front().finished) {  // the rest of the old stream
+        queued_ -= playback_.front().data.size() - playback_.front().taken;
+        playback_.pop_front();
+      }
       started_ = ran_dry_ = false;
       waited_ = 0;
       return true;
@@ -494,7 +500,7 @@ void Server::ReleaseOut() {
 }
 
 void Server::Play(uint32_t sequence, uint32_t length, const std::vector<uint8_t>& data, std::vector<uint8_t> packets) {
-  Playback p{sequence, std::move(packets), length, {}, 0};
+  Playback p{sequence, std::move(packets), length, {}, 0, false};
   p.data.reserve(data.size());
   for (size_t i = 0; i + 16 <= p.packets.size(); i += 16) {
     const size_t offset = Get32(&p.packets[i]);
@@ -509,6 +515,27 @@ void Server::Play(uint32_t sequence, uint32_t length, const std::vector<uint8_t>
   ran_dry_ = false;
   queued_ += p.data.size();
   playback_.push_back(std::move(p));
+}
+
+// Tells the computer that a transfer was played, with every packet as sent.
+void Server::Finish(Playback* played) {
+  Playback& p = *played;
+  p.finished = true;
+  std::vector<uint8_t> reply;
+  reply.reserve(kHeader + p.packets.size());
+  Put32(&reply, kSubmitReply);
+  Put32(&reply, p.sequence);
+  for (int i = 0; i < 4; ++i) Put32(&reply, 0);  // device, direction, endpoint, status
+  Put32(&reply, p.length);
+  Put32(&reply, static_cast<uint32_t>(clock_ / kClock));  // start frame
+  Put32(&reply, static_cast<uint32_t>(p.packets.size() / 16));
+  reply.resize(kHeader);
+  for (size_t i = 0; i < p.packets.size(); i += 16) {
+    reply.insert(reply.end(), &p.packets[i], &p.packets[i] + 8);          // offset, length
+    reply.insert(reply.end(), &p.packets[i + 4], &p.packets[i + 4] + 4);  // sent
+    Put32(&reply, 0);
+  }
+  Queue(reply);
 }
 
 void Server::Pull(uint8_t* out, int frames) {
@@ -528,24 +555,16 @@ void Server::Pull(uint8_t* out, int frames) {
     queued_ -= size;
     play_.frames += size / kFrameBytes;
     if (p.taken < p.data.size()) break;
-    // All of it was taken: finished, with every packet as sent.
-    std::vector<uint8_t> reply;
-    reply.reserve(kHeader + p.packets.size());
-    Put32(&reply, kSubmitReply);
-    Put32(&reply, p.sequence);
-    for (int i = 0; i < 4; ++i) Put32(&reply, 0);  // device, direction, endpoint, status
-    Put32(&reply, p.length);
-    Put32(&reply, static_cast<uint32_t>(clock_ / kClock));  // start frame
-    Put32(&reply, static_cast<uint32_t>(p.packets.size() / 16));
-    reply.resize(kHeader);
-    for (size_t i = 0; i < p.packets.size(); i += 16) {
-      reply.insert(reply.end(), &p.packets[i], &p.packets[i] + 8);          // offset, length
-      reply.insert(reply.end(), &p.packets[i + 4], &p.packets[i + 4] + 4);  // sent
-      Put32(&reply, 0);
-    }
-    Queue(reply);
+    if (!p.finished) Finish(&p);
     playback_.pop_front();
     if (!want) break;
+  }
+  // Windows has two transfers of 10 ms. Sometimes it skips a turn, and sends the next one only after the last was finished.
+  size_t left = 0;
+  for (Playback& p : playback_) {
+    left += p.data.size() - p.taken;
+    if (!started_ || left > kEarlyMs * static_cast<size_t>(play_rate_) / 1000 * kFrameBytes) break;
+    if (!p.finished) Finish(&p);
   }
   if (started_) play_.fewest = std::min(play_.fewest, static_cast<int>(queued_ / kFrameBytes));
   if (want && started_) {
