@@ -37,5 +37,5 @@ GitHub deletes test builds after about three months. If the files are gone, plea
 Close your music programs, then download and run the newest installer. You don't have to uninstall the old version first.
 
 ## Uninstall
-In Windows' settings, under Apps, uninstall **Mbox 2 Open Driver**. It gives the Mbox 2 back to its normal driver. It offers to remove
+In Windows' settings, under Apps, uninstall **Mbox 2 open source driver**. It gives the Mbox 2 back to its normal driver. It offers to remove
 the two helper programs if they were installed along with this and nothing else seems to use them.

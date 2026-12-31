@@ -14,9 +14,9 @@
 
 [Setup]
 AppId={{7B0C3A52-5E0B-4C62-9C43-5D1B0B8E2A17}
-AppName=Mbox 2 Open Driver
+AppName=Mbox 2 open source driver
 AppVersion={#Version}
-AppVerName=Mbox 2 Open Driver {#Version}
+AppVerName=Mbox 2 open source driver {#Version}
 AppPublisher=mbox2 project
 AppPublisherURL=https://github.com/mgrant0/mbox2
 AppSupportURL=https://github.com/mgrant0/mbox2/blob/main/docs/mbox2-full/USING.md
@@ -40,7 +40,9 @@ PrivilegesRequired=admin
 DefaultDirName={autopf}\Mbox2Usb
 DisableDirPage=yes
 DisableProgramGroupPage=yes
+UninstallDisplayName=Mbox 2 open source driver
 UninstallDisplayIcon={app}\mbox2usbw.exe
+SetupIconFile=mbox2.ico
 WizardStyle=modern
 ; A music program may have the old ASIO driver loaded. It is renamed below instead: closing the program could lose work.
 CloseApplications=no
