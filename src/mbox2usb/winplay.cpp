@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <string>
 
 using Microsoft::WRL::ComPtr;
 #define CHECK(call) do { const HRESULT check_ = (call); if (FAILED(check_)) { std::printf("FAIL  %s: %08lX\n", #call, check_); return 1; } } while (0)
@@ -123,6 +124,7 @@ int main(int argc, char** argv) {
   CHECK(client->Start());
   double longest = 0;
   int events = 0, late = 0;
+  std::string when;  // to compare with driver.log
   while (at < total) {
     if (WaitForSingleObject(event, 2000) != WAIT_OBJECT_0) {
       std::printf("FAIL  Windows stopped asking for audio after %.2f s\n", static_cast<double>(at) / rate);
@@ -132,7 +134,14 @@ int main(int argc, char** argv) {
     if (last.QuadPart && events > 20) {
       const double gap = 1000.0 * static_cast<double>(now.QuadPart - last.QuadPart) / static_cast<double>(frequency.QuadPart);
       longest = std::max(longest, gap);
-      if (gap > 1.5 * period / 1e4) ++late;
+      if (gap > 1.5 * period / 1e4) {
+        ++late;
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        char text[40];
+        std::snprintf(text, sizeof text, " %02d:%02d:%02d.%03d %.0f ms", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, gap);
+        if (late <= 5) when += text;
+      }
     }
     last = now;
     UINT32 waiting = 0;
@@ -146,6 +155,7 @@ int main(int argc, char** argv) {
   std::printf("%d turns, longest wait %.2f ms, %d over 1.5 periods", events, longest, late);
   if (first_stamp && stamp > first_stamp)
     std::printf("; Windows sees the device run at %.1f Hz", static_cast<double>(position - first_position) / static_cast<double>(clock_rate) * rate / (static_cast<double>(stamp - first_stamp) / 1e7));
+  if (late) std::printf("; late at%s", when.c_str());
   std::printf("\n");
   return 0;
 }

@@ -43,8 +43,8 @@ def asio_ok(result):  # (whether nothing was lost, what to print)
     return not found, f'{ran[1]} buffers' + (': ' + ', '.join(found) if found else '')
 def play(seconds, rate): return start(exe('winplay'), 'silence', seconds, rate)
 def play_ok(result):
-    text, code = result; m = re.search(r'(\d+) over 1.5 periods; Windows sees the device run at ([\d.]+)', text)
-    return bool(m) and not code and not int(m[1]), (f'{m[1]} times Windows asked late, ' * (m[1] != '0') + f'{m[2]} Hz') if m else last(text)
+    text, code = result; m = re.search(r'(\d+) over 1.5 periods; Windows sees the device run at ([\d.]+) Hz(.*)', text)
+    return bool(m) and not code and not int(m[1]), (f'{m[1]} times Windows asked late, ' * (m[1] != '0') + f'{m[2]} Hz{m[3]}') if m else last(text)
 def record(seconds, *more): return start(exe('winrec'), 'level', seconds, *more)
 def record_ok(result):
     text, code = result; line = next((l for l in text.splitlines() if l.startswith(('ok', 'FAIL'))), last(text)); return not code and line.startswith('ok'), line[6:]

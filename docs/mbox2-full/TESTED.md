@@ -7,7 +7,7 @@ Other versions may work too; nobody has told us yet. **[Please tell us about you
 | 11 Pro 24H2 | Intel, x64 | 1.38 | 5.3.0 | 0.9.8.1 | `4cc76fe` | `regress/run.py --midi`; Ableton Live 12 with an earlier version | Works | mgrant0, December 2026 |
 | 11 Pro Insider, build 26320 | Lenovo ThinkPad X1 Carbon Gen 6, Intel USB | 1.38 | not noted | 0.9.8.1 | test build, 24 December | Playing, recording and ASIO with test programs, 15 minutes, mostly under heavy load; uninstalling. Version `cee4486`: [S/PDIF input](#spdif-input) | Works | mgrant0, December 2026 |
 | 11 Home, build 26300 | Lenovo Yoga 9 15IMH5, Intel USB | 1.38 | not noted | 0.9.8.1 | test build, 24 December | Playing, recording and ASIO with test programs, 15 minutes, mostly under heavy load; uninstalling | Works; a few short dropouts under heavy load | mgrant0, December 2026 |
-| 10 Pro, version not noted | Laptop, x64 | 1.38 | not noted | not noted | test build of `ac9d091` | Installing | Installs, and its inputs and outputs appear in Windows; sound not tried yet | mgrant0, December 2026 |
+| 10 Pro 22H2, build 19045.3271 | Lenovo ThinkPad X121e (304579G) | 1.38 | not noted | not noted | test build of `ac9d091` | Installing, playing music, recording a microphone; sleep, another USB port, restarting. Not ASIO or MIDI | Works | mgrant0, December 2026 |
 
 usbip-win2 before 0.9.8.1 can crash Windows. The installer refuses it.
 
@@ -57,8 +57,19 @@ of them crashing on purpose, and MIDI notes went both ways. The PC was in normal
 | A tone out of the monitor outputs and back into input 1, 7.3 hours in 958 pieces | no skips |
 | ASIO programs, 2640 runs with buffers from 64 to 1024 | nothing lost |
 | Windows records | nothing lost |
-| Windows plays (silence) | 19 short gaps, about 2 an hour, most likely while the sample rate changed (nearly 1000 times that night); fixed since |
+| Windows plays (silence) | 19 short gaps, about 2 an hour; cause not known |
 | MIDI, 984 checks of 2000 notes | all arrived |
+| The program's memory, handles and threads | didn't grow |
+
+The same again on 30 December 2026, 8.5 hours, with a version that no longer leaves gaps when the sample rate changes on a busy computer:
+
+| What | Result |
+|---|---|
+| A tone out of the monitor outputs and back into input 1, 957 pieces | no skips |
+| ASIO programs, 2638 runs | 169 runs were short of about 1 ms on the S/PDIF input, which had nothing connected to it; one was once late with the output |
+| Windows records | nothing lost |
+| Windows plays (silence) | 21 short gaps: no better than the night before |
+| MIDI, 982 checks of 2000 notes | all arrived |
 | The program's memory, handles and threads | didn't grow |
 
 An earlier 9 hours, with a version from 23 December and a minute of heavy load every 20 minutes, had about 2 losses of 1 or 2 ms an hour outside

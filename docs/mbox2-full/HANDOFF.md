@@ -278,10 +278,23 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     short losses an hour outside the load, cause not established. No crash, nothing growing, all MIDI intact.
     8.5 hours on 2026-12-29 (9db1c1d, no added load, `--loop-cable`): ASIO, recording, MIDI and the tone without a loss. Windows playback had 19
     gaps in `play_stats`; winplay saw 27 late turns in 17 of 50 pieces.
-    Cause found 2026-12-30: `ChangeMode`'s thread that keeps Windows' streams going had normal priority. When it was late it caught up at once and
+    A cause, found 2026-12-30: `ChangeMode`'s thread that keeps Windows' streams going had normal priority. When it was late it caught up at once and
     took more than the 7.7 to 20 ms Windows has waiting. Not proven for that night, as gaps weren't timed. 40 s of constant rate changes, playing
     silence: with 12 busy processes on 12 threads 4355 gaps before, 0 with the fix; with 6 busy processes 1 and 0. Steady playback showed none
     with load on the processor, disk or local network. A pause of 10 ms in the engine's thread does cause one, but ASIO loses sound then too.
+    8.5 hours on 2026-12-30 with the fix (72c39f8): still 21 gaps in `play_stats` (28 late turns in 19 of 50 pieces), so those of the nights have
+    another cause. winplay now prints the time of each, to compare with `driver.log`. The tone, recording and MIDI were without a loss. 169 of 2638
+    ASIO runs reported 1 ms of input lost, none the night before. With each one logged,
+    it was the S/PDIF input, one frame short (`Engine::Block`, 378 of 384 bytes) in the first half second after a change to 48 kHz: 3 times in
+    about 9 minutes of steady sound and 14 starts, never the analog inputs, never later, no cable in the S/PDIF input. Why not the night before isn't
+    known. One run had the output late once and 4 ms of input lost.
+- Issue 1 (nepnep45), 2026-12-31: Windows 11 build 26300.10251, laptop PHN16-71, Intel USB controller 8086:7A60, rejects a Mbox 2 with the same
+  firmware 1.38 before any driver is involved. USBHUB3 events: 75 (device descriptor invalid) three times, then 176 with codes 57, 61, 87, 88, 100 and 74
+  (configuration descriptor invalid). Not better through a hub. A Windows 10 21H2 PC recognises the same unit.
+  The codes, from the checks in build 26100's usbhub3.sys (assumed to be numbered the same in 26300): 57 fewer bytes received than (bNumInterfaces + 1) * 9,
+  61 fewer than wTotalLength, 87 and 88 a descriptor longer than what is left, 100 the same for an interface descriptor. If the bytes that came are right, 9 to 71 of the
+  646 arrived. So the data is cut short; it isn't Windows being strict. Why isn't known (cable, power, the laptop's USB controller).
+  Microsoft-Windows-USB-UCX can't show the bytes: on 24H2 it logs only headers, also with PartialDataBusTrace alone.
 - USB ID: 1209:DB02 requested on 2026-12-23, https://github.com/pidcodes/pidcodes.github.com/pull/1487. Use it only once that is merged:
   `device.h`, `auto.cpp` (VirtualPresent) and `linuxtest.py`. Windows then makes new sound device entries.
 - Before a release: a USB ID of our own (1209:0003 is a pid.codes test ID; theirs are free for open source), GPL-3 like
