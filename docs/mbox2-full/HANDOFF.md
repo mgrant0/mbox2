@@ -298,6 +298,19 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     The thread that receives the transfers now has the highest priority like the others; no proof that it mattered.
     `skiptest.py`: silence with turns skipped 31 to 34 ms before, 0 now; one transfer short and 14 ms late 13 times, 282 ms before, 0 now.
     `driver.log` says at each disconnect how close it came ("Windows' sound came late but in time").
+- Stuck transfers and the cause of the long pauses, 2027-01-01 (traces with WPR while `stress.py` ran):
+  - Twice in 3.5 hours all sound stopped for 2048 ms after a pause. That is one round of the USB frame counter, so most likely a transfer just missed
+    its turn and waited for the next round. `Engine::Recover` now takes all audio transfers back and starts again: after 25 ms without the end of
+    any, or 14 ms if only one pipe is quiet. Tested by forcing it every second with two ASIO programs, Windows playback and MIDI: under 2 ms each, no note
+    lost, no program disconnected. Freezing the program for 9 to 60 ms (170 times) never caused the real thing.
+  - Cause of the longest pauses (12 to 30 ms, one each 5 to 10 minutes on a bad afternoon): VBoxUSB maps every transfer's buffer and calls
+    `MmUnlockPages` in the completion. Windows collects such released addresses, of all programs, in a list. After its next full TLB flush whoever
+    makes every 256th release clears the whole list, which takes longer the longer ago that flush was. If that is VBoxUSB, USB completions wait.
+    Our transfers were about a third of the releases.
+  - Second cause: network work on the processor of the USB interrupt, mostly the firewall's checks (`NETIO.SYS`), up to 8 ms at a time.
+  - Didn't help: user-mode actions meant to cause that flush (write-combined memory, 1 to 64 MB taken and returned, large requests, large locked
+    buffers, threads, programs, mapped and temporary files). TransferMs 4 with SafetyMs 12 (20 ms queued): 4 losses in 36 minutes, against
+    about 9 in the hour before; pauses still up to 42 ms. Buffers of 64 work with it, though.
 - Blocked virtual port, 2026-12-31: at a start of Windows the first connection was cut after 0.2 s (why isn't known), in the middle of Windows
   reading the device. That left `USB\VID_0000&PID_0000` with code 43 on port 1 of the virtual hub. usbip then said "in use" for each new device on port 1, and
   Windows added none: ASIO worked, Windows' sound was gone. Connecting again didn't help, nor did removing the dead device. DON'T restart the

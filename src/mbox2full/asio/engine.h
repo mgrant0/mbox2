@@ -79,6 +79,9 @@ class Engine {
   void Run();
   int QueueMs(int frames) const;
   bool Prime();
+  int64_t* Done(uint8_t address);
+  bool Stuck(int64_t now) const;
+  bool Recover();
   bool SubmitOutput(const uint8_t* data, const int* frames);
   bool OnInput(probe::IsoTransfer* transfer);
   bool OnSpdif(probe::IsoTransfer* transfer);
@@ -135,6 +138,8 @@ class Engine {
   std::string failure_;
   int inputs_in_flight_ = 0, outputs_in_flight_ = 0;
   int failures_in_a_row_ = 0;
+  int64_t done_ns_[3] = {};  // when a transfer last ended: input, output, S/PDIF input
+  int recoveries_in_a_row_ = 0;
   // The fewest outputs in flight seen with no completion waiting, over the last window_ input packets. At such moments
   // the count is the true queue, or one more if an output's completion is just behind its input's; hence the fewest.
   int idle_fewest_ = INT_MAX, window_ = 0;

@@ -28,6 +28,10 @@ constexpr uint64_t kAlignLimit = 1000;  // Open() gives up waiting for the exact
 constexpr int kMidiReads = 4;
 constexpr int64_t kMidiRetry = 10'000'000, kMidiRetryMax = 1'000'000'000;  // ns; doubles with every failure in a row
 constexpr int64_t kMidiCalm = 3'000'000'000;  // ns without a failure that end the row, also if nobody played
+constexpr int kStuckMs = 25;        // without the end of a transfer, one of which ends every ms or two
+constexpr int kOneStuckMs = 14;     // the same, while another pipe goes on
+constexpr int kStartMs = 100;       // more than that at the start
+constexpr int kRecoveries = 8;      // within a second, before giving up
 constexpr int kLostAfter = 50;      // failed packets in a row
 
 int64_t QpcNanoseconds() {
@@ -216,15 +220,19 @@ void Engine::Run() {
       WriteMidi();
     }
     DWORD status = 0;
+    const int64_t from = QpcNanoseconds();  // before looking, so that a pause of this thread doesn't count
     probe::IsoTransfer* transfer = device_.Wait(0, &status);
     if (!transfer) {
       idle_fewest_ = std::min(idle_fewest_, outputs_in_flight_);
-      transfer = device_.Wait(1000, &status);
+      if (Stuck(from)) {
+        ok = Recover();
+        continue;
+      }
+      transfer = device_.Wait(5, &status);
     }
-    if (!transfer) {
-      failure_ = "no USB transfers for 1 s";
-      ok = false;
-    } else if (transfer->address == probe::kMidiInEndpoint || transfer->address == probe::kMidiOutEndpoint) {
+    if (!transfer) continue;
+    if (int64_t* done = Done(transfer->address)) *done = QpcNanoseconds();
+    if (transfer->address == probe::kMidiInEndpoint || transfer->address == probe::kMidiOutEndpoint) {
       OnMidi(transfer, status == ERROR_SUCCESS && !transfer->urb.error);
     } else if (transfer->address & 0x80) {
       --inputs_in_flight_;
@@ -252,6 +260,49 @@ void Engine::Run() {
   SetEvent(ready_);
   if (!ok && was_streaming) client_->DeviceLost();
   if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
+}
+
+int64_t* Engine::Done(uint8_t address) {
+  return address == kInEndpoint ? &done_ns_[0] : address == kOutEndpoint ? &done_ns_[1] : address == kSpdifEndpoint ? &done_ns_[2] : nullptr;
+}
+
+// With no completion waiting: has an audio pipe ended no transfer for too long? If all are quiet, Windows may only be late, and the input
+// queue still holds sound; if just one is, it's surely stuck.
+bool Engine::Stuck(int64_t now) const {
+  const int64_t* const end = done_ns_ + (spdif_ ? 3 : 2);
+  const int64_t quiet = now - *std::min_element(done_ns_, end), busy = now - *std::max_element(done_ns_, end);
+  return quiet > kStuckMs * 1'000'000LL || (quiet > kOneStuckMs * 1'000'000LL && busy < kOneStuckMs / 2 * 1'000'000LL);
+}
+
+// After Windows holds up the USB data, a transfer can just miss its turn. The USB hardware knows the time only as a count of ms that starts
+// over at 2048, so that transfer and all behind it wait 2 s for the next round. Taking them back and starting again is much faster.
+bool Engine::Recover() {
+  const int64_t begin = QpcNanoseconds();
+  const int64_t quiet = (begin - std::min({done_ns_[0], done_ns_[1], spdif_ ? done_ns_[2] : begin})) / 1'000'000;
+  if (++recoveries_in_a_row_ > kRecoveries) {
+    failure_ = "the USB transfers stopped";
+    return false;
+  }
+  std::string ignored;
+  device_.Abort(kInEndpoint, &ignored);
+  device_.Abort(kOutEndpoint, &ignored);
+  if (spdif_) device_.Abort(kSpdifEndpoint, &ignored);
+  const int waiting = inputs_in_flight_ + outputs_in_flight_;
+  DWORD status = 0;
+  while (inputs_in_flight_ + outputs_in_flight_ > 0) {
+    probe::IsoTransfer* transfer = device_.Wait(200, &status);
+    if (!transfer) {
+      failure_ = "the USB transfers didn't stop";
+      return false;
+    }
+    if (transfer->address == probe::kMidiInEndpoint || transfer->address == probe::kMidiOutEndpoint) OnMidi(transfer, status == ERROR_SUCCESS && !transfer->urb.error);
+    else --(transfer->address & 0x80 ? inputs_in_flight_ : outputs_in_flight_);
+  }
+  if (!Prime()) return false;
+  if (streaming_) ++late_;
+  const int64_t now = QpcNanoseconds();
+  Log("the USB transfers were stuck for %lld ms: started again in %.1f ms, %d were waiting", quiet, static_cast<double>(now - begin) / 1e6, waiting);
+  return true;
 }
 
 // Fills both queues. The output side starts one buffer of silence ahead, which is what makes the sum of the two FIFOs
@@ -288,6 +339,7 @@ bool Engine::Prime() {
       ++inputs_in_flight_;
     }
   }
+  for (int64_t& done : done_ns_) done = QpcNanoseconds() + kStartMs * 1'000'000LL;
   if (midi_ && midi_transfers_.empty()) {
     midi_parser_ = {};
     midi_errors_ = 0;
@@ -399,6 +451,7 @@ bool Engine::OnInput(probe::IsoTransfer* transfer) {
     settled_rate_ = settled_.hz();
     if (count % 1000 == 0) {
       measured_ = frames_this_second_;
+      recoveries_in_a_row_ = 0;
       frames_this_second_ = 0;
     }
     input_.insert(input_.end(), data, data + frames[i] * kFrameBytes);
