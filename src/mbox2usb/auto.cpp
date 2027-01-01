@@ -22,18 +22,23 @@
 #include "server.h"
 
 namespace mbox2usb {
+static bool Present(const wchar_t* start);
+
 namespace {
 using mbox2::asio::Log;
 
 constexpr wchar_t kStopEvent[] = L"Local\\Mbox2Usb-stop", kRunning[] = L"Local\\Mbox2Usb-running";
 constexpr wchar_t kSocketTask[] = L"Mbox 2 Open Driver socket";  // setup.iss
-constexpr wchar_t kMbox[] = L"vid_0dba&pid_3000";
+constexpr wchar_t kMbox[] = L"vid_0dba&pid_3000", kVirtual[] = L"VID_1209&PID_0003";
 constexpr DWORD kLookEvery = 15000;  // only if Windows doesn't give notice of USB devices
 constexpr DWORD kSettle = 1000;      // a notice can come a moment before the device is ready (or gone), so look again after it,
 constexpr int kSettleLooks = 3;      // this many times
 constexpr DWORD kRetry = 5000, kRetryMax = 60000,  // twice as long after each failure
                 kToolTimeout = 20000;
 constexpr DWORD kSocketWait = 60000;  // for the task to set up a USB socket
+constexpr DWORD kAppear = 15000;      // for Windows to add the virtual Mbox 2; it takes less than a second, except while the computer starts
+constexpr DWORD kAppearAgain = 3000;  // the same for a placeholder
+constexpr size_t kPlaceholders = 3;
 constexpr DWORD kSuspendWait = 1800;  // Windows allows about 2 s before it sleeps anyway
 
 // The Mbox 2 with its driver running, and any USB device at all (to tell about a socket that isn't set up).
@@ -142,8 +147,65 @@ void Say(const std::string& what) {
   last = what;
 }
 
-// From finding the Mbox 2 to losing it. False if it didn't get as far as being plugged in.
-bool Session(const AutoOptions& options) {
+bool Attach(int port, std::string* text, int* code) {
+  // low-latency: usbip-win2 0.9.8.1 can crash Windows in its default mode (its issue 209).
+  *code = Usbip(L"-t " + std::to_wstring(port) + L" attach -r 127.0.0.1 -b 1-1 --once --receive-mode low-latency --terse", text);
+  return *code == 0;
+}
+
+// The driver's own way of unplugging first; closing the connection does it as well, if less politely.
+void Detach(Server* server, int hub_port) {
+  std::string text;
+  if (server->attached() && hub_port > 0) {
+    if (Usbip(L"detach -p " + std::to_wstring(hub_port), &text)) Log("detach: %s", text.c_str());
+    for (int i = 0; i < 50 && server->attached(); ++i) Sleep(10);
+  }
+  server->Stop();
+}
+
+// A virtual device that is unplugged while Windows is still reading it, as happened at a start of the computer, can leave a dead one behind
+// on its port of the virtual hub: Windows then doesn't see whatever is plugged in there, until the next start. Restarting the virtual hub
+// makes it worse. usbip always takes the first free port, so a device nobody sees is kept on the blocked one, and the Mbox 2 gets the next.
+struct Placeholder {
+  Server server;
+  int hub_port = 0;
+  ~Placeholder() { Detach(&server, hub_port); }
+};
+std::vector<std::unique_ptr<Placeholder>> g_placeholders;
+
+void Unplugged() {  // call it with nothing but placeholders plugged in
+  if (g_suspended || WaitForSingleObject(g_stop, 0) == WAIT_OBJECT_0) g_placeholders.clear();
+  if (g_placeholders.empty()) SetEvent(g_idle);
+}
+
+void AddPlaceholder(int port) {
+  if (g_placeholders.size() >= kPlaceholders) {
+    Say("waiting: Windows doesn't add the virtual Mbox 2. Restart the computer.");
+    return;
+  }
+  auto holder = std::make_unique<Placeholder>();
+  std::string text;
+  int code = 0;
+  ResetEvent(g_idle);
+  if (!holder->server.Start(static_cast<uint16_t>(port + 1 + g_placeholders.size()), [](const uint8_t*, size_t) { return true; }, [](const std::string&) {}, &text) ||
+      !Attach(port + 1 + static_cast<int>(g_placeholders.size()), &text, &code)) {
+    Log("no placeholder: %s", text.c_str());
+    return;
+  }
+  holder->hub_port = std::atoi(text.c_str());
+  const ULONGLONG start = GetTickCount64();
+  bool works = false;
+  while (!(works = Present(kVirtual)) && !g_suspended && GetTickCount64() - start < kAppearAgain && WaitForSingleObject(g_stop, 100) == WAIT_TIMEOUT) {}
+  if (works) {
+    Log("virtual port %d works again", holder->hub_port);
+    return;
+  }
+  Log("virtual port %d is blocked; using the next one", holder->hub_port);
+  g_placeholders.push_back(std::move(holder));
+}
+
+// From finding the Mbox 2 to losing it. False if Windows didn't get the virtual one; `blocked` if usbip had said it was plugged in.
+bool Session(const AutoOptions& options, bool* blocked) {
   Server server;
   Bridge bridge(&server);
   std::string error;
@@ -174,23 +236,26 @@ bool Session(const AutoOptions& options) {
       }
     });
   }
-  // low-latency: usbip-win2 0.9.8.1 can crash Windows in its default mode (its issue 209).
   ResetEvent(g_idle);
   std::string text;
-  const int code = Usbip(L"-t " + std::to_wstring(options.port) + L" attach -r 127.0.0.1 -b 1-1 --once --receive-mode low-latency --terse", &text);
-  const bool plugged = code == 0 && server.attached();
+  int code = 0;
+  const bool plugged = Attach(options.port, &text, &code) && server.attached();
   const int hub_port = std::atoi(text.c_str());
+  // While Windows starts, usbip can say it's plugged in and Windows still doesn't add it, not even later.
+  bool added = false;
   if (plugged) {
     Say("connected, virtual port " + text);
     const ULONGLONG start = GetTickCount64();
     const char* why = nullptr;
     while (!why) {
       const HANDLE events[] = {g_stop, g_wake, g_ended};
-      const DWORD event = WaitForMultipleObjects(3, events, FALSE, options.drop_seconds ? 200 : INFINITE);
+      const DWORD event = WaitForMultipleObjects(3, events, FALSE, options.drop_seconds || !added ? 200 : INFINITE);
+      added = added || Present(kVirtual);
       if (event == WAIT_OBJECT_0) why = "asked to stop";
       else if (g_suspended) why = "the computer goes to sleep";
       else if (!options.loopback && (!bridge.running() || (event == WAIT_OBJECT_0 + 1 && !probe::FindDevice().present))) why = "the Mbox 2 is gone";
       else if (!server.attached()) why = "unplugged by another program";
+      else if (!added && GetTickCount64() - start > kAppear) why = "Windows didn't add it", *blocked = true;
       else if (options.drop_seconds && GetTickCount64() - start > options.drop_seconds * 1000ull) why = "test: the Mbox 2 is gone";
     }
     const auto play = server.play_stats();
@@ -201,18 +266,12 @@ bool Session(const AutoOptions& options) {
   } else {
     Say("waiting: usbip.exe: " + (text.empty() ? "error " + std::to_string(code) : text));
   }
-  // The driver's own way of unplugging first; closing the connection does it as well, if less politely.
-  if (server.attached() && hub_port > 0) {
-    text.clear();
-    if (Usbip(L"detach -p " + std::to_wstring(hub_port), &text)) Log("detach: %s", text.c_str());
-    for (int i = 0; i < 50 && server.attached(); ++i) Sleep(10);
-  }
-  server.Stop();  // before the bridge it calls
-  SetEvent(g_idle);
+  Detach(&server, hub_port);  // before the bridge it calls
+  Unplugged();
   clock_stop = true;
   if (clock.joinable()) clock.join();
   bridge.Stop();
-  return plugged;
+  return plugged && added;
 }
 }  // namespace
 
@@ -247,6 +306,7 @@ int RunAuto(const AutoOptions& options) {
     wait = looks > 0 ? kSettle : idle;
     --looks;
     if (g_suspended) {
+      Unplugged();
       Say("sleeping");
       continue;
     }
@@ -280,13 +340,20 @@ int RunAuto(const AutoOptions& options) {
       }
     }
     looks = kSettleLooks;
-    if (Session(options)) {
+    bool blocked = false;
+    if (Session(options, &blocked)) {
       wait = retry = kRetry;
+    } else if (blocked && g_placeholders.size() < kPlaceholders) {
+      AddPlaceholder(options.port);
+      Unplugged();
+      wait = kSettle;
     } else {
+      if (blocked) AddPlaceholder(options.port);  // says what to do
       wait = retry;
       retry = std::min(retry * 2, kRetryMax);
     }
   }
+  g_placeholders.clear();
   Log("stopped");
   for (const HCMNOTIFICATION watch : watches) {
     if (watch) CM_Unregister_Notification(watch);
@@ -374,7 +441,7 @@ int DriverStatus() {
   return Present(L"VID_0DBA&") ? 3 : Present(L"VID_0000&") ? 4 : 1;
 }
 
-int VirtualPresent() { return Present(L"VID_1209&PID_0003") ? 0 : 1; }
+int VirtualPresent() { return Present(kVirtual) ? 0 : 1; }
 
 int StopAuto() {
   const HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, kStopEvent);

@@ -298,6 +298,11 @@ usbip-win2 (signed, BSD-2) plugs that in, and Windows' own drivers do the rest. 
     The thread that receives the transfers now has the highest priority like the others; no proof that it mattered.
     `skiptest.py`: silence with turns skipped 31 to 34 ms before, 0 now; one transfer short and 14 ms late 13 times, 282 ms before, 0 now.
     `driver.log` says at each disconnect how close it came ("Windows' sound came late but in time").
+- Blocked virtual port, 2026-12-31: at a start of Windows the first connection was cut after 0.2 s (why isn't known), in the middle of Windows
+  reading the device. That left `USB\VID_0000&PID_0000` with code 43 on port 1 of the virtual hub. usbip then said "in use" for each new device on port 1, and
+  Windows added none: ASIO worked, Windows' sound was gone. Connecting again didn't help, nor did removing the dead device. DON'T restart the
+  virtual controller (`ROOT\USB\0000`): its hub then fails with code 38 until the computer restarts. What works: another device on port 1, so the Mbox 2
+  gets port 2. `auto.cpp` does that by itself if Windows hasn't added the device after 15 s (`AddPlaceholder`, TCP ports 3242 to 3244).
 - Issue 1 (nepnep45), 2026-12-31: Windows 11 build 26300.10251, laptop PHN16-71, Intel USB controller 8086:7A60, rejects a Mbox 2 with the same
   firmware 1.38 before any driver is involved. USBHUB3 events: 75 (device descriptor invalid) three times, then 176 with codes 57, 61, 87, 88, 100 and 74
   (configuration descriptor invalid). Not better through a hub. A Windows 10 21H2 PC recognises the same unit.
