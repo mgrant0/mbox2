@@ -72,6 +72,17 @@ The same again on 30 December 2026, 8.5 hours, with a version that no longer lea
 | MIDI, 982 checks of 2000 notes | all arrived |
 | The program's memory, handles and threads | didn't grow |
 
+The same again on 31 December 2026, 8 hours, with a version that keeps 10 ms of Windows' sound in reserve:
+
+| What | Result |
+|---|---|
+| Windows plays (silence) | no gaps. A Windows service that had kept two processor cores busy in the days before was also quiet by then, which may have helped |
+| ASIO programs, 2469 runs | 7 runs had one short loss each, of a few ms; cause not known |
+| A tone out of the monitor outputs and back into input 1, 899 pieces | 3 had a skip, at three of those 7 losses |
+| Windows records | nothing lost |
+| MIDI, 902 checks of 2000 notes | 3 checks lost notes: 1, 1 and 121 |
+| The program's memory, handles and threads | didn't grow |
+
 An earlier 9 hours, with a version from 23 December and a minute of heavy load every 20 minutes, had about 2 losses of 1 or 2 ms an hour outside
 the load.
 
