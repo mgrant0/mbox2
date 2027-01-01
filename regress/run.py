@@ -87,7 +87,9 @@ def loop_cable():
             with wave.open(path) as w: channels, width, n = w.getnchannels(), w.getsampwidth(), w.getnframes(); data = w.readframes(n)
             os.remove(path)
         except OSError: report('FAIL', 'the tone comes back', last(text)); return
-        peak = max(abs(int.from_bytes(data[i:i + width], 'little', signed=True)) for i in range(24000 * channels * width, len(data), channels * width))
+        x = [int.from_bytes(data[i:i + width], 'little', signed=True) for i in range(24000 * channels * width, len(data), channels * width)]; peak = 0
+        for i in range(0, len(x) - 479, 480):  # in pieces of 10 ms without their mean: for some seconds after a change of rate the Mbox 2's inputs drift, below 20 Hz
+            part = x[i:i + 480]; mean = sum(part) / 480; peak = max(peak, max(abs(v - mean) for v in part))
         peaks.append(20 * math.log10(max(peak, 1) / 2 ** (8 * width - 1)))
     report('ok' if peaks[1] > peaks[0] + 15 else 'FAIL', 'the tone comes back', f'input 1 {peaks[0]:.0f} dB in silence, {peaks[1]:.0f} dB with it')
 
